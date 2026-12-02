@@ -77,7 +77,9 @@ This removes only what `install.sh` added:
   - While a session works, a small walking robot replaces the icon, followed by what the
     session is doing and how long the turn has run (`Running command  18m 43s`). Turn this
     off with **Show activity in the menu bar** in Preferences, or hide only the time with
-    **Show how long the turn has run**.
+    **Show how long the turn has run**. **Animation** picks the style: Robot, Claude mascot, Bouncing dots,
+    Equalizer, Spinner, Pulse or Sparkle; **Animation color** paints it (menu bar
+    black/white by default, the accent color, Claude orange, a system color or a custom one).
 - **Menu:** lists live sessions, waiting first, then working, then idle. Each row shows:
   - the project folder name,
   - the state and time spent in it (ticks every second while the menu is open),

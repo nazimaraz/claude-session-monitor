@@ -14,6 +14,9 @@ enum PrefKey {
     static let maxSessions = "maxSessions"                       // Int 1...999, default 10 (used when !showAllSessions)
     static let showActivity = "showActivity"                     // Bool, default true: animation + label in the menu bar
     static let showActivityTime = "showActivityTime"             // Bool, default true: elapsed clock after the label
+    static let activityAnimation = "activityAnimation"           // String (ActivityAnimation), default "robot"
+    static let activityColor = "activityColor"                   // String (ActivityColor), default "system"
+    static let activityCustomColor = "activityCustomColor"       // String "#RRGGBB", used when activityColor == "custom"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -26,6 +29,9 @@ enum PrefKey {
             maxSessions: 10,
             showActivity: true,
             showActivityTime: true,
+            activityAnimation: ActivityAnimation.robot.rawValue,
+            activityColor: ActivityColor.system.rawValue,
+            activityCustomColor: "#D97757",
         ])
     }
 }
@@ -87,6 +93,9 @@ struct PreferencesView: View {
     @AppStorage(PrefKey.maxSessions) private var maxSessions = 10
     @AppStorage(PrefKey.showActivity) private var showActivity = true
     @AppStorage(PrefKey.showActivityTime) private var showActivityTime = true
+    @AppStorage(PrefKey.activityAnimation) private var activityAnimation = ActivityAnimation.robot.rawValue
+    @AppStorage(PrefKey.activityColor) private var activityColor = ActivityColor.system.rawValue
+    @AppStorage(PrefKey.activityCustomColor) private var activityCustomColor = "#D97757"
     @State private var permission: UNAuthorizationStatus?
 
     let dataDirectory: URL
@@ -119,6 +128,32 @@ struct PreferencesView: View {
                 Toggle(isOn: $showActivity) {
                     Text("Show activity in the menu bar")
                     Text("While a session works: an animation and what it is doing")
+                }
+                Picker(selection: $activityAnimation) {
+                    ForEach(ActivityAnimation.allCases) { style in
+                        Text(style.label).tag(style.rawValue)
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("Animation")
+                        ActivityPreview(style: ActivityAnimation(rawValue: activityAnimation) ?? .robot,
+                                        color: ActivityColor(rawValue: activityColor) ?? .system,
+                                        customHex: activityCustomColor)
+                    }
+                }
+                .disabled(!showActivity)
+                Picker("Animation color", selection: $activityColor) {
+                    ForEach(ActivityColor.allCases) { c in
+                        Text(c.label).tag(c.rawValue)
+                    }
+                }
+                .disabled(!showActivity)
+                if activityColor == ActivityColor.custom.rawValue {
+                    ColorPicker("Custom color", selection: Binding(
+                        get: { Color(nsColor: NSColor(hex: activityCustomColor) ?? .systemOrange) },
+                        set: { activityCustomColor = NSColor($0).hexString }
+                    ), supportsOpacity: false)
+                    .disabled(!showActivity)
                 }
                 Toggle("Show how long the turn has run", isOn: $showActivityTime)
                     .disabled(!showActivity)
@@ -177,6 +212,29 @@ struct PreferencesView: View {
         }
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The chosen menu bar animation, playing at its real speed.
+private struct ActivityPreview: View {
+    let style: ActivityAnimation
+    let color: ActivityColor
+    let customHex: String   // only here so the preview redraws when the custom color changes
+
+    var body: some View {
+        let frames = color.frames(for: style)
+        TimelineView(.periodic(from: .now, by: style.frameInterval)) { context in
+            let i = Int(context.date.timeIntervalSinceReferenceDate / style.frameInterval)
+            if color == .system {
+                Image(nsImage: frames[i % frames.count])
+                    .renderingMode(.template)
+                    .foregroundStyle(.primary)
+            } else {
+                Image(nsImage: frames[i % frames.count])
+            }
+        }
+        .frame(width: 20, height: 18)
+        .accessibilityHidden(true)
     }
 }
 

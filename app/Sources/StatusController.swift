@@ -19,6 +19,10 @@ final class StatusController: NSObject, NSMenuDelegate {
     private var iconChoice = MenuBarIcon.current
     private var showActivity = UserDefaults.standard.bool(forKey: PrefKey.showActivity)
     private var showActivityTime = UserDefaults.standard.bool(forKey: PrefKey.showActivityTime)
+    private var animation = ActivityAnimation.current
+    private var animationColor = ActivityColor.current
+    private var animationCustomHex = UserDefaults.standard.string(forKey: PrefKey.activityCustomColor)
+    private lazy var animationFrames = animationColor.frames(for: animation)
     // menu bar activity (animation + label + clock) for the lead working session
     private var activityLead: Session?
     private var otherActive = 0
@@ -43,8 +47,20 @@ final class StatusController: NSObject, NSMenuDelegate {
             guard let self else { return }
             let show = UserDefaults.standard.bool(forKey: PrefKey.showActivity)
             let time = UserDefaults.standard.bool(forKey: PrefKey.showActivityTime)
+            let style = ActivityAnimation.current
+            let color = ActivityColor.current
+            let hex = UserDefaults.standard.string(forKey: PrefKey.activityCustomColor)
+            let looksChanged = style != self.animation || color != self.animationColor
+                || (color == .custom && hex != self.animationCustomHex)
             guard MenuBarIcon.current != self.iconChoice || show != self.showActivity
-                || time != self.showActivityTime else { return }
+                || time != self.showActivityTime || looksChanged else { return }
+            if looksChanged {
+                if style != self.animation { self.stopAnimating() }   // restart at the new style's speed
+                self.animation = style
+                self.animationColor = color
+                self.animationCustomHex = hex
+                self.animationFrames = color.frames(for: style)
+            }
             self.iconChoice = MenuBarIcon.current
             self.showActivity = show
             self.showActivityTime = time
@@ -129,7 +145,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         // Reduce Motion: hold one frame and only tick the clock.
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         frameIndex = 0
-        let t = Timer(timeInterval: still ? 1 : ActivitySprite.frameInterval, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: still ? 1 : animation.frameInterval, repeats: true) { [weak self] _ in
             guard let self else { return }
             if !still { self.frameIndex += 1 }
             self.renderActivity()
@@ -147,7 +163,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     /// Sprite frame + " Running command  18m 43s" (+N when other sessions are working too).
     private func renderActivity() {
         guard let button = statusItem?.button, let lead = activityLead else { return }
-        let frames = ActivitySprite.frames
+        let frames = animationFrames
         button.image = frames[frameIndex % frames.count]
         var text = " \(lead.activity)"
         if showActivityTime {

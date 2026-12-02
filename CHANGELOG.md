@@ -9,7 +9,11 @@
   turn has run, e.g. "Running command  18m 43s". "+N" counts other working sessions. A
   waiting session still switches to the orange icon. Turn it off with "Show activity in
   the menu bar" in Preferences, or hide just the clock with "Show how long the turn has
-  run". With Reduce Motion on, the robot stands still.
+  run". With Reduce Motion on, the animation stands still.
+- Choice of menu bar animation in Preferences, with a live preview: Robot (default),
+  Claude mascot, Bouncing dots, Equalizer, Spinner, Pulse and Sparkle.
+- Animation color: black/white like the menu bar (default), the system accent color, Claude
+  orange, one of eight system colors, or a custom color.
 - `PreToolUse` hook: records the running tool (`tool`), which `PostToolUse` clears.
   Re-run `./install.sh` to add it to `settings.json`.
 
