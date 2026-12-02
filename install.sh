@@ -11,7 +11,8 @@
 set -euo pipefail
 
 APP_NAME="Claude Session Monitor"
-BUNDLE_ID="local.claude-session-monitor"
+BUNDLE_ID="local.claude-session-monitor.menubar"
+LEGACY_BUNDLE_ID="local.claude-session-monitor"   # used by versions before 1.1.0
 HERE="$(cd "$(dirname "$0")" && pwd)"
 HOOK_DIR="$HOME/.local/share/claude-session-monitor"
 HOOK_PATH="$HOOK_DIR/csm-hook.sh"
@@ -83,9 +84,36 @@ command -v swiftc >/dev/null || die "swiftc not found; install Xcode Command Lin
 launchctl bootout "gui/$(id -u)/$BUNDLE_ID" 2>/dev/null || true
 pkill -x ClaudeSessionMonitor 2>/dev/null || true
 
+# migrate from the old bundle id: login item and preferences
+LEGACY_PLIST="$HOME/Library/LaunchAgents/$LEGACY_BUNDLE_ID.plist"
+if [ -f "$LEGACY_PLIST" ]; then
+  launchctl bootout "gui/$(id -u)/$LEGACY_BUNDLE_ID" 2>/dev/null || true
+  rm -f "$LEGACY_PLIST"
+  say "removed old login item $LEGACY_PLIST"
+fi
+# `defaults export` succeeds (with an empty dict) even for a missing domain, so check the
+# key count, and only delete the old domain once the copy is verified.
+pref_count() { defaults export "$1" - 2>/dev/null | plutil -convert json -o - - 2>/dev/null | jq 'length' 2>/dev/null || echo 0; }
+if [ "$(pref_count "$LEGACY_BUNDLE_ID")" -gt 0 ]; then
+  if [ "$(pref_count "$BUNDLE_ID")" -eq 0 ]; then
+    defaults export "$LEGACY_BUNDLE_ID" - | defaults import "$BUNDLE_ID" -
+  fi
+  if [ "$(pref_count "$BUNDLE_ID")" -gt 0 ]; then
+    defaults delete "$LEGACY_BUNDLE_ID" 2>/dev/null || true
+    say "preferences migrated from $LEGACY_BUNDLE_ID"
+  else
+    say "warning: could not migrate preferences from $LEGACY_BUNDLE_ID (left in place)"
+  fi
+fi
+
 mkdir -p "$HOME/Applications"
 rm -rf "$APP_DEST"
 ditto "$HERE/app/build/$APP_NAME.app" "$APP_DEST"
+# Register the installed copy with LaunchServices and drop the build copy, so Finder and
+# notifications resolve the bundle id to this app (and its current icon).
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -u "$HERE/app/build/$APP_NAME.app" 2>/dev/null || true
+"$LSREGISTER" -f "$APP_DEST" 2>/dev/null || true
 say "app -> $APP_DEST"
 
 # --- 4. open at login (LaunchAgent) -----------------------------------------

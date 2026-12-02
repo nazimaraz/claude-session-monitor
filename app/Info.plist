@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>local.claude-session-monitor</string>
+  <key>CFBundleIdentifier</key><string>local.claude-session-monitor.menubar</string>
   <key>CFBundleName</key><string>Claude Session Monitor</string>
   <key>CFBundleDisplayName</key><string>Claude Session Monitor</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

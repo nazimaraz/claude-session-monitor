@@ -8,13 +8,13 @@
 set -euo pipefail
 
 APP_NAME="Claude Session Monitor"
-BUNDLE_ID="local.claude-session-monitor"
+BUNDLE_ID="local.claude-session-monitor.menubar"
+LEGACY_BUNDLE_ID="local.claude-session-monitor"   # used by versions before 1.1.0
 HOOK_DIR="$HOME/.local/share/claude-session-monitor"
 CACHE_DIR="$HOME/.cache/claude-session-monitor"
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 SETTINGS="$CLAUDE_DIR/settings.json"
 APP_DEST="$HOME/Applications/$APP_NAME.app"
-AGENT_PLIST="$HOME/Library/LaunchAgents/$BUNDLE_ID.plist"
 
 say() { printf 'csm: %s\n' "$*"; }
 command -v jq >/dev/null || { echo "csm: jq is required" >&2; exit 1; }
@@ -49,9 +49,13 @@ if [ -f "$SETTINGS" ] && jq -e 'type == "object"' "$SETTINGS" >/dev/null 2>&1; t
 fi
 
 # --- app, login item, files --------------------------------------------------
-launchctl bootout "gui/$(id -u)/$BUNDLE_ID" 2>/dev/null || true
+for id in "$BUNDLE_ID" "$LEGACY_BUNDLE_ID"; do
+  launchctl bootout "gui/$(id -u)/$id" 2>/dev/null || true
+  rm -f "$HOME/Library/LaunchAgents/$id.plist"
+  defaults delete "$id" 2>/dev/null || true
+done
 pkill -x ClaudeSessionMonitor 2>/dev/null || true
-rm -f "$AGENT_PLIST"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+  -u "$APP_DEST" 2>/dev/null || true
 rm -rf "$APP_DEST" "$HOOK_DIR" "$CACHE_DIR"
-defaults delete "$BUNDLE_ID" 2>/dev/null || true
 say "removed app, login item, hook script, session cache and preferences"

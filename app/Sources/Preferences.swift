@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 import UserNotifications
 
-/// UserDefaults keys (domain: local.claude-session-monitor). The macOS
+/// UserDefaults keys (domain: local.claude-session-monitor.menubar). The macOS
 /// counterpart of the GSettings schema org.gnome.shell.extensions.claude-session-monitor.
 enum PrefKey {
     static let minWorkingSeconds = "minWorkingSeconds"           // Int, default 10
@@ -187,7 +187,7 @@ extension PreferencesView {
     }
 
     static func openNotificationSettings() {
-        let id = Bundle.main.bundleIdentifier ?? "local.claude-session-monitor"
+        let id = Bundle.main.bundleIdentifier ?? "local.claude-session-monitor.menubar"
         let urls = ["x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)",
                     "x-apple.systempreferences:com.apple.Notifications-Settings.extension"]
         for string in urls {

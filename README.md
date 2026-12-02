@@ -14,9 +14,9 @@ Swift menu bar app.
 |---|---|---|
 | UI | Shell extension (`claude-session-monitor@local`) | Menu bar app `~/Applications/Claude Session Monitor.app` |
 | Watching | `Gio.FileMonitor` | kqueue (`DispatchSource` vnode) |
-| Settings | GSettings `org.gnome.shell.extensions.claude-session-monitor` | UserDefaults domain `local.claude-session-monitor` |
+| Settings | GSettings `org.gnome.shell.extensions.claude-session-monitor` | UserDefaults domain `local.claude-session-monitor.menubar` |
 | Notifications | `MessageTray` | `UNUserNotificationCenter` (falls back to `osascript`) |
-| Autostart | — | LaunchAgent `~/Library/LaunchAgents/local.claude-session-monitor.plist` |
+| Autostart | — | LaunchAgent `~/Library/LaunchAgents/local.claude-session-monitor.menubar.plist` |
 
 ## Requirements
 
@@ -114,7 +114,7 @@ Clicking a notification focuses that session's terminal.
 You can also set these from the command line, e.g.:
 
 ```bash
-defaults write local.claude-session-monitor minWorkingSeconds -int 30
+defaults write local.claude-session-monitor.menubar minWorkingSeconds -int 30
 ```
 
 ## How it works
@@ -223,7 +223,7 @@ hooks/csm-hook.sh          hook script (bash + jq)
 scripts/csm-simulate.sh    fake session records for UI testing
 install.sh / uninstall.sh
 app/build.sh               swiftc → app/build/Claude Session Monitor.app (ad-hoc signed)
-app/Info.plist             LSUIElement menu bar app, bundle id local.claude-session-monitor
+app/Info.plist             LSUIElement menu bar app, bundle id local.claude-session-monitor.menubar
 app/Sources/
   main.swift               NSApplication bootstrap (accessory, no Dock icon)
   AppDelegate.swift        wiring, state-transition → notification logic, teardown
