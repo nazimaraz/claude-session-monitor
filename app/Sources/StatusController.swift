@@ -134,8 +134,10 @@ final class StatusController: NSObject, NSMenuDelegate {
             empty.isEnabled = false
             menu.addItem(empty)
         }
-        let limit = UserDefaults.standard.integer(forKey: PrefKey.maxSessions)
-        let shown = limit > 0 ? Array(sessions.prefix(limit)) : sessions
+        let defaults = UserDefaults.standard
+        let shown = defaults.bool(forKey: PrefKey.showAllSessions)
+            ? sessions
+            : Array(sessions.prefix(max(1, defaults.integer(forKey: PrefKey.maxSessions))))
         for session in shown {
             let item = NSMenuItem(title: session.project, action: #selector(selectRow(_:)), keyEquivalent: "")
             item.target = self

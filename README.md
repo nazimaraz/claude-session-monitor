@@ -108,7 +108,8 @@ Clicking a notification focuses that session's terminal.
 | `notifyOnlyWhenUnfocused` | true | Skip the notification while the session's terminal is the frontmost app |
 | `playSound` | true | Play the default notification sound |
 | `muteNotifications` | false | Mute all notifications (also in the menu) |
-| `maxSessions` | 0 (all) | Show at most this many sessions in the menu. Waiting and working sessions come first, then the most recently active idle ones; the rest are summarised as "+N more". The badge still counts every active session. |
+| `showAllSessions` | true | Show every session in the menu. Turn off to use `maxSessions`. |
+| `maxSessions` | 10 | When `showAllSessions` is off, show at most this many sessions (1–999). Waiting and working sessions come first, then the most recently active idle ones; the rest are summarised as "+N more". The badge still counts every active session. |
 | `menuBarIcon` | `code` | Menu bar icon: `code`, `sparkle`, `sparkles`, `textBubble`, `bubbles`, `brain`, `stack`, `wand`, `terminal` |
 
 You can also set these from the command line, e.g.:

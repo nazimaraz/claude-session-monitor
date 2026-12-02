@@ -11,7 +11,8 @@ enum PrefKey {
     static let playSound = "playSound"                           // Bool, default true
     static let muteNotifications = "muteNotifications"           // Bool, default false
     static let menuBarIcon = "menuBarIcon"                       // String (MenuBarIcon), default "code"
-    static let maxSessions = "maxSessions"                       // Int, 0 = all, default 0
+    static let showAllSessions = "showAllSessions"               // Bool, default true
+    static let maxSessions = "maxSessions"                       // Int 1...999, default 10 (used when !showAllSessions)
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -20,7 +21,8 @@ enum PrefKey {
             playSound: true,
             muteNotifications: false,
             menuBarIcon: MenuBarIcon.code.rawValue,
-            maxSessions: 0,
+            showAllSessions: true,
+            maxSessions: 10,
         ])
     }
 }
@@ -78,7 +80,8 @@ struct PreferencesView: View {
     @AppStorage(PrefKey.playSound) private var playSound = true
     @AppStorage(PrefKey.muteNotifications) private var muteNotifications = false
     @AppStorage(PrefKey.menuBarIcon) private var menuBarIcon = MenuBarIcon.code.rawValue
-    @AppStorage(PrefKey.maxSessions) private var maxSessions = 0
+    @AppStorage(PrefKey.showAllSessions) private var showAllSessions = true
+    @AppStorage(PrefKey.maxSessions) private var maxSessions = 10
     @State private var permission: UNAuthorizationStatus?
 
     let dataDirectory: URL
@@ -87,9 +90,26 @@ struct PreferencesView: View {
     var body: some View {
         Form {
             Section("Appearance") {
-                Picker("Sessions shown in the menu", selection: $maxSessions) {
-                    Text("All").tag(0)
-                    ForEach([3, 5, 10, 15, 20], id: \.self) { n in Text("Last \(n)").tag(n) }
+                Toggle("Show all sessions in the menu", isOn: $showAllSessions)
+                if !showAllSessions {
+                    LabeledContent {
+                        HStack(spacing: 4) {
+                            TextField("Sessions", value: $maxSessions, format: .number)
+                                .labelsHidden()
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 56)
+                            Stepper("Sessions", value: $maxSessions, in: 1...Self.maxSessionsLimit)
+                                .labelsHidden()
+                        }
+                    } label: {
+                        Text("Sessions shown")
+                        Text("Waiting and working first, then the most recent idle ones")
+                    }
+                    .onAppear { maxSessions = Self.clampSessions(maxSessions) }
+                    .onChange(of: maxSessions) { value in
+                        let clamped = Self.clampSessions(value)
+                        if clamped != value { maxSessions = clamped }
+                    }
                 }
                 Picker("Menu bar icon", selection: $menuBarIcon) {
                     ForEach(MenuBarIcon.allCases) { icon in
@@ -180,6 +200,10 @@ final class PreferencesWindowController {
 }
 
 extension PreferencesView {
+    static let maxSessionsLimit = 999
+
+    static func clampSessions(_ value: Int) -> Int { min(max(value, 1), maxSessionsLimit) }
+
     private func refreshPermission() {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             DispatchQueue.main.async { permission = settings.authorizationStatus }
