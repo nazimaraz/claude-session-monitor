@@ -83,7 +83,9 @@ This removes only what `install.sh` added:
 - **Menu:** lists live sessions, waiting first, then working, then idle. Each row shows:
   - the project folder name,
   - the state and time spent in it (ticks every second while the menu is open),
-  - a dim subtitle with the last prompt, or the permission message while waiting.
+  - a dim subtitle with the last prompt, or the permission message while waiting,
+  - an **APP** or **CLI** tag: the Claude desktop app, or a terminal/editor (VS Code and
+    other editors count as CLI).
 - **Clicking a row** (or a notification) opens that session:
   - **Sessions in the Claude desktop app (Code tab):** opens that exact session through the
     app's `claude://code/continue?session=local_…` link. The row also shows the desktop
@@ -130,6 +132,7 @@ Claude Code ──hook (stdin JSON)──▶ csm-hook.sh ──atomic write─�
 
 | Hook | Effect |
 |---|---|
+| every event | `entrypoint` from `CLAUDE_CODE_ENTRYPOINT` (`cli`, `claude-desktop`, `vscode`…), when Claude Code sets it |
 | `SessionStart` | create the record (`state: idle`), or refresh `pid`/`cwd` on resume/compact |
 | `UserPromptSubmit` | `state: working`, `last_prompt` (80 chars), `turn_started_at` |
 | `Stop` | `state: idle` |

@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         status.onSelectSession = { session in Self.openSession(id: session.sessionId, pid: session.pid) }
         status.titleProvider = { session in DesktopSessions.shared.entry(forCliSessionId: session.sessionId)?.title }
+        status.isDesktopSession = { session in DesktopSessions.shared.entry(forCliSessionId: session.sessionId) != nil }
         status.onOpenPreferences = { [weak preferences] in preferences?.show() }
 
         store.onChange = { [weak self, weak store] old, new in
@@ -79,13 +80,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             if session.state == .waiting {
                 notify(session, title: "\(session.project): needs your input",
-                       body: session.message?.isEmpty == false ? session.message! : (session.lastPrompt ?? ""))
+                       body: session.message?.isEmpty == false ? session.message! : Session.readable(session.lastPrompt ?? ""))
             } else if previous.state == .working && session.state == .idle {
                 let start = session.turnStartedDate ?? previous.stateSinceDate
                 let duration = session.stateSinceDate.timeIntervalSince(start)
                 guard duration >= Double(defaults.integer(forKey: PrefKey.minWorkingSeconds)) else { continue }
                 notify(session, title: "\(session.project): finished in \(DurationFormat.short(duration))",
-                       body: session.lastPrompt ?? "")
+                       body: Session.readable(session.lastPrompt ?? ""))
             }
         }
     }

@@ -17,9 +17,18 @@
 - `PreToolUse` hook: records the running tool (`tool`), which `PostToolUse` clears.
   Re-run `./install.sh` to add it to `settings.json`.
 
+- Menu rows end with an **APP** or **CLI** tag: whether the session runs in the Claude
+  desktop app or in a terminal/editor. The hook records `CLAUDE_CODE_ENTRYPOINT` as
+  `entrypoint`; older records fall back to the desktop app's session files.
+
 ### Changed
 
 - Working rows in the menu show the activity ("running command") instead of "working".
+- Menu rows are redrawn as two-line rows: project and title on the first line with the time
+  and the APP/CLI tag pinned to the menu's right edge, the state and last prompt below. The
+  state dot shows again on recent macOS.
+- Prompts in the menu and notifications drop the desktop app's markup around pasted text
+  (`<pasted_content …>`).
 
 ## 1.1.0 — 2026-12-02
 

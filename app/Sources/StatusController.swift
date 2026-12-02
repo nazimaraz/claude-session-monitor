@@ -7,11 +7,13 @@ final class StatusController: NSObject, NSMenuDelegate {
     var onOpenPreferences: (() -> Void)?
     /// Optional display title for a session (e.g. the Claude desktop app's session title).
     var titleProvider: ((Session) -> String?)?
+    /// Whether the Claude desktop app owns the session; used when the record has no entrypoint.
+    var isDesktopSession: ((Session) -> Bool)?
 
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
     private var sessions: [Session] = []
-    private var rowItems: [(item: NSMenuItem, session: Session, title: String?)] = []
+    private var rowItems: [(item: NSMenuItem, view: SessionRowView)] = []
     private var tickTimer: Timer?
     private var menuIsOpen = false
     private var muteItem: NSMenuItem?
@@ -210,9 +212,13 @@ final class StatusController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         rowItems.removeAll()
 
-        let header = NSMenuItem(title: "Claude Code sessions", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
+        if #available(macOS 14.0, *) {
+            menu.addItem(.sectionHeader(title: "Claude Code sessions"))
+        } else {
+            let header = NSMenuItem(title: "Claude Code sessions", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+        }
 
         if sessions.isEmpty {
             let empty = NSMenuItem(title: "No running sessions", action: nil, keyEquivalent: "")
@@ -223,16 +229,17 @@ final class StatusController: NSObject, NSMenuDelegate {
         let shown = defaults.bool(forKey: PrefKey.showAllSessions)
             ? sessions
             : Array(sessions.prefix(max(1, defaults.integer(forKey: PrefKey.maxSessions))))
-        for session in shown {
+        let rows = shown.map { (session: $0, title: self.titleProvider?($0)) }
+        let width = SessionRowView.preferredWidth(for: rows)
+        for (session, title) in rows {
             let item = NSMenuItem(title: session.project, action: #selector(selectRow(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = session.sessionId
-            item.image = Self.dot(for: session.state)
-            item.toolTip = session.cwd
-            let title = titleProvider?(session)
-            item.attributedTitle = Self.rowTitle(for: session, title: title)
+            let view = SessionRowView(session: session, title: title, surface: surface(of: session), width: width)
+            view.onClick = { [weak self] in self?.onSelectSession?(session) }
+            item.view = view
             menu.addItem(item)
-            rowItems.append((item, session, title))
+            rowItems.append((item, view))
         }
         if shown.count < sessions.count {
             let more = NSMenuItem(title: "+\(sessions.count - shown.count) more (change in Preferences)", action: nil, keyEquivalent: "")
@@ -259,9 +266,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     /// Called every second while the menu is open: only the elapsed time changes.
     private func refreshRows() {
-        for (item, session, title) in rowItems {
-            item.attributedTitle = Self.rowTitle(for: session, title: title)
-        }
+        for row in rowItems { row.view.refresh() }
     }
 
     @objc private func selectRow(_ sender: NSMenuItem) {
@@ -280,61 +285,19 @@ final class StatusController: NSObject, NSMenuDelegate {
         onOpenPreferences?()
     }
 
-    // MARK: - Row rendering
+    // MARK: - Rows
 
-    static func color(for state: SessionState) -> NSColor {
-        switch state {
-        case .waiting: return .systemOrange
-        case .working: return .systemGreen
-        case .idle: return .tertiaryLabelColor
-        }
+    /// APP / CLI from the hook's entrypoint; for older records, the desktop app's own session
+    /// files, then the terminal the hook saw.
+    private func surface(of session: Session) -> SessionSurface? {
+        if let s = session.surface { return s }
+        if isDesktopSession?(session) == true { return .app }
+        if let tp = session.termProgram, !tp.isEmpty { return .cli }
+        return nil
     }
 
-    static func dot(for state: SessionState) -> NSImage {
-        let image = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
-            color(for: state).setFill()
-            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
-            return true
-        }
-        image.isTemplate = false
-        return image
-    }
-
-    /// "project — title   working · 6m 12s"
-    /// "last prompt (dim)"
-    static func rowTitle(for session: Session, title: String?) -> NSAttributedString {
-        let s = NSMutableAttributedString()
-        s.append(NSAttributedString(string: session.project, attributes: [
-            .font: NSFont.menuFont(ofSize: 0),
-            .foregroundColor: NSColor.labelColor,
-        ]))
-        if let title, !title.isEmpty {
-            let short = title.count > 48 ? String(title.prefix(47)) + "…" : title
-            s.append(NSAttributedString(string: " — \(short)", attributes: [
-                .font: NSFont.menuFont(ofSize: 0),
-                .foregroundColor: NSColor.secondaryLabelColor,
-            ]))
-        }
-        // "running command", "thinking"… while working; "waiting" / "idle" otherwise
-        let stateText = session.state == .working
-            ? session.activity.prefix(1).lowercased() + session.activity.dropFirst()
-            : session.state.rawValue
-        s.append(NSAttributedString(string: "   \(stateText)", attributes: [
-            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium),
-            .foregroundColor: session.state == .idle ? NSColor.secondaryLabelColor : color(for: session.state),
-        ]))
-        let elapsed = DurationFormat.short(Date().timeIntervalSince(session.stateSinceDate))
-        s.append(NSAttributedString(string: " · \(elapsed)", attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ]))
-        let subtitle = session.subtitle
-        if !subtitle.isEmpty {
-            s.append(NSAttributedString(string: "\n" + subtitle, attributes: [
-                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-                .foregroundColor: NSColor.secondaryLabelColor,
-            ]))
-        }
-        return s
+    /// Row views draw their own highlight; tell them which one is under the mouse/keyboard.
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for row in rowItems { row.view.isHighlighted = row.item === item }
     }
 }

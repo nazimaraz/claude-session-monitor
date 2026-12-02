@@ -66,14 +66,18 @@ write_atomic() { # $1 = full JSON document
 
 new_record() {
   jq -n --arg sid "$sid" --arg cwd "$cwd" --argjson pid "$(find_claude_pid)" \
-    --arg now "$now" --arg tp "${TERM_PROGRAM:-}" \
+    --arg now "$now" --arg tp "${TERM_PROGRAM:-}" --arg ep "${CLAUDE_CODE_ENTRYPOINT:-}" \
     '{session_id:$sid, cwd:$cwd, pid:$pid, started_at:$now, state:"idle",
       state_since:$now, turn_started_at:null, last_prompt:"", message:"",
-      tool:"", term_program:$tp}'
+      tool:"", term_program:$tp, entrypoint:$ep}'
 }
 
-current() { # existing valid record, or a fresh one
-  if [ -f "$file" ] && jq -e 'type == "object"' "$file" >/dev/null; then cat "$file"; else new_record; fi
+# Where the session runs, as Claude Code reports it: "cli", "claude-desktop", "vscode"…
+ENTRYPOINT="${CLAUDE_CODE_ENTRYPOINT:-}"
+
+current() { # existing valid record, or a fresh one; stamped with the entrypoint when known
+  if [ -f "$file" ] && jq -e 'type == "object"' "$file" >/dev/null; then cat "$file"; else new_record; fi |
+    jq --arg ep "$ENTRYPOINT" 'if $ep != "" then .entrypoint = $ep else . end'
 }
 
 set_state() { # $1 = state; only bumps state_since on an actual change
@@ -85,7 +89,7 @@ set_state() { # $1 = state; only bumps state_since on an actual change
 
 case "$event" in
   SessionStart)
-    if [ -f "$file" ]; then # resume / compact: refresh pid + cwd, keep state
+    if [ -f "$file" ]; then # resume / compact: refresh pid + cwd (+ entrypoint), keep state
       out=$(current | jq --argjson pid "$(find_claude_pid)" --arg cwd "$cwd" '.pid = $pid | .cwd = $cwd')
     else
       out=$(new_record)

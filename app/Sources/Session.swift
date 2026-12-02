@@ -28,6 +28,7 @@ struct Session: Codable, Equatable {
     var message: String?
     var tool: String?
     var termProgram: String?
+    var entrypoint: String?
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
@@ -39,6 +40,7 @@ struct Session: Codable, Equatable {
         case lastPrompt = "last_prompt"
         case message, tool
         case termProgram = "term_program"
+        case entrypoint
     }
 
     var project: String {
@@ -48,6 +50,16 @@ struct Session: Codable, Equatable {
 
     var stateSinceDate: Date { ISODate.parse(stateSince) ?? Date() }
     var turnStartedDate: Date? { turnStartedAt.flatMap(ISODate.parse) }
+
+    /// Where the session runs: the Claude desktop app or a terminal/editor. nil when the hook
+    /// did not record it (records written by older hooks).
+    var surface: SessionSurface? {
+        switch entrypoint ?? "" {
+        case "": return nil
+        case "claude-desktop": return .app
+        default: return .cli   // cli, vscode, cursor, sdk…: a terminal or editor
+        }
+    }
 
     /// Start of the current turn, for the elapsed clock (falls back to the state change).
     var turnOrStateDate: Date { turnStartedDate ?? stateSinceDate }
@@ -86,8 +98,23 @@ struct Session: Codable, Equatable {
     /// Subtitle line: the permission/input message while waiting, else the last prompt.
     var subtitle: String {
         if state == .waiting, let m = message, !m.isEmpty { return m }
-        return lastPrompt ?? ""
+        return Self.readable(lastPrompt ?? "")
     }
+
+    /// The prompt without markup the desktop app wraps around pasted text and attachments
+    /// (`<pasted_content id="…">`, `</pasted_content>`, …), with whitespace collapsed.
+    static func readable(_ prompt: String) -> String {
+        prompt
+            // only snake_case tags, so a prompt that mentions <div> keeps it; a tag cut off by the
+            // hook's 80-character limit is removed too
+            .replacingOccurrences(of: #"</?[a-z]+_[a-z_]+(\s[^>]*)?(>|$)"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+}
+
+enum SessionSurface: String {
+    case app = "APP", cli = "CLI"
 }
 
 enum ISODate {
