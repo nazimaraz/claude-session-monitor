@@ -6,23 +6,25 @@ or needs your input.
 
 > **Unofficial. Not affiliated with Anthropic.** This is a community tool.
 
-This is the macOS version of the GNOME Shell extension of the same name. The hooks, data
-directory and JSON format are identical. The GNOME panel indicator is replaced by a native
-Swift menu bar app.
+<p>
+  <img src="docs/menu.png" alt="The menu listing four sessions: one waiting, two working, one idle" width="304">
+</p>
+<p>
+  <img src="docs/notification.png" alt="Notification: build: finished in 6m 13s" width="343">
+</p>
 
-| | GNOME version | macOS version |
-|---|---|---|
-| UI | Shell extension (`claude-session-monitor@local`) | Menu bar app `~/Applications/Claude Session Monitor.app` |
-| Watching | `Gio.FileMonitor` | kqueue (`DispatchSource` vnode) |
-| Settings | GSettings `org.gnome.shell.extensions.claude-session-monitor` | UserDefaults domain `local.claude-session-monitor.menubar` |
-| Notifications | `MessageTray` | `UNUserNotificationCenter` (falls back to `osascript`) |
-| Autostart | — | LaunchAgent `~/Library/LaunchAgents/local.claude-session-monitor.menubar.plist` |
+<sub>Screenshots show fake sessions from `scripts/csm-simulate.sh demo`.</sub>
 
 ## Requirements
 
-- macOS 13 or later (tested on macOS 27, Apple Silicon)
+- macOS with Apple Silicon. It has only been tried on **macOS 27 on Apple Silicon**. The
+  build targets macOS 13 and later, and the build script uses the host's architecture, but
+  Intel Macs and macOS versions before 27 have not been tried.
 - `jq` (`brew install jq`)
 - Swift compiler to build the app: Xcode or the Command Line Tools (`xcode-select --install`)
+
+There is no prebuilt or notarized download. `install.sh` compiles the app from source with
+`swiftc` and signs it ad hoc (`codesign --sign -`) on your machine.
 
 ## Install
 
@@ -54,10 +56,6 @@ Until notifications are allowed, the app falls back to `osascript` notifications
 appear as coming from Script Editor, and clicking one opens Script Editor instead of the
 session.
 
-Sessions that were already running before you installed appear after their next prompt.
-Claude Code reads the hook list when a turn starts, so a session in the middle of a long
-turn keeps running without our hooks until that turn ends.
-
 ## Uninstall
 
 ```bash
@@ -83,14 +81,11 @@ This removes only what `install.sh` added:
 - **Clicking a row** (or a notification) opens that session:
   - **Sessions in the Claude desktop app (Code tab):** opens that exact session through the
     app's `claude://code/continue?session=local_…` link. The row also shows the desktop
-    session title.
-    - The CLI session id is mapped to the desktop id by reading the app's internal files in
-      `~/Library/Application Support/Claude/claude-code-sessions/`.
-    - These files are undocumented. If their format changes, the click falls back to the
-      next behaviour.
+    session title. If that fails, it falls back to the terminal behaviour below.
   - **Sessions in a terminal:** brings the terminal app that owns the Claude process to the
-    front. This is best effort: it activates the app, not the specific tab. See the TODO in
-    `app/Sources/TerminalFocus.swift`.
+    front.
+
+  See [Known limitations](#known-limitations) for how far both of these go.
 - **Footer:** Mute notifications, Preferences…, Quit.
 
 ### Notifications
@@ -98,7 +93,7 @@ This removes only what `install.sh` added:
 - `<project>: finished in 6m 12s` when a session goes working → idle.
 - `<project>: needs your input` when a session goes to waiting.
 
-Clicking a notification focuses that session's terminal.
+Clicking a notification opens that session, the same way as clicking its row.
 
 ### Preferences
 
@@ -144,6 +139,16 @@ Every 30 s the app deletes records whose `pid` no longer exists. This catches se
 terminal that was closed without `SessionEnd` firing. Records with a dead pid are hidden
 right away.
 
+### Platform details
+
+| | |
+|---|---|
+| App | `~/Applications/Claude Session Monitor.app`, bundle id `local.claude-session-monitor.menubar` |
+| Watching | kqueue (`DispatchSource` vnode) on the sessions directory |
+| Settings | UserDefaults domain `local.claude-session-monitor.menubar` |
+| Notifications | `UNUserNotificationCenter` (falls back to `osascript`) |
+| Autostart | LaunchAgent `~/Library/LaunchAgents/local.claude-session-monitor.menubar.plist` |
+
 ### Record schema
 
 ```json
@@ -162,6 +167,46 @@ right away.
 ```
 
 `state` is one of `idle`, `working` or `waiting`. All timestamps are ISO-8601 UTC.
+
+## Privacy
+
+- **Nothing is sent over the network.** Neither the hook nor the app makes network
+  requests. Everything stays in files on your Mac.
+- **What the hook stores:** one plain-text JSON file per session in
+  `~/.cache/claude-session-monitor/sessions/` (the [record schema](#record-schema) above).
+  It holds:
+  - the first 80 characters of your latest prompt,
+  - the session's working directory and the Claude process id,
+  - the session id, state and timestamps, the terminal program name, and the text of the
+    last Claude Code notification (for example a permission request).
+
+  The files are not encrypted. Records are deleted when a session ends, or within 30 s once
+  its process is gone.
+- **Logs:** the app logs project folder names and notification titles (not prompts) to the
+  macOS unified log. When started by the login item, the same lines go to
+  `~/.cache/claude-session-monitor/app.log`. The hook only logs when you set `CSM_DEBUG=1`.
+- **Reads:** to open Claude desktop sessions, the app reads (never writes) the desktop app's
+  session index in `~/Library/Application Support/Claude/claude-code-sessions/`.
+- **Removal:** `uninstall.sh` deletes `~/.cache/claude-session-monitor/`, including all
+  session records and logs.
+
+## Known limitations
+
+- **Terminal sessions:** clicking a row or a notification brings the terminal *app* to the
+  front, not the tab or window running the session. Sessions inside tmux, screen or ssh may
+  not find a terminal at all. See the TODO in `app/Sources/TerminalFocus.swift`.
+- **Claude desktop app sessions:** mapping a CLI session to its desktop session relies on
+  the desktop app's internal, undocumented files in
+  `~/Library/Application Support/Claude/claude-code-sessions/`. If their format changes, the
+  desktop title disappears and the click falls back to focusing the app that owns the
+  process.
+- **Sessions started before installing** appear after their next prompt. Claude Code reads
+  the hook list when a turn starts, so a session in the middle of a long turn keeps running
+  without the hooks until that turn ends.
+- **Notifications before permission:** until macOS allows notifications for the app, the
+  `osascript` fallback is used. Those notifications appear as coming from Script Editor,
+  and clicking one opens Script Editor.
+- **Tested setup:** only macOS 27 on Apple Silicon (see [Requirements](#requirements)).
 
 ## Testing without Claude Code
 
@@ -224,6 +269,7 @@ hooks/csm-hook.sh          hook script (bash + jq)
 scripts/csm-simulate.sh    fake session records for UI testing
 install.sh / uninstall.sh
 app/build.sh               swiftc → app/build/Claude Session Monitor.app (ad-hoc signed)
+app/make-icon.swift        renders the app icon (AppIcon.icns) at build time
 app/Info.plist             LSUIElement menu bar app, bundle id local.claude-session-monitor.menubar
 app/Sources/
   main.swift               NSApplication bootstrap (accessory, no Dock icon)
@@ -235,3 +281,7 @@ app/Sources/
   TerminalFocus.swift      find/focus the terminal owning a pid (best effort, TODO)
   Session.swift            record model, date/duration helpers, logging
 ```
+
+## License
+
+[MIT](LICENSE) © 2026 nazimaraz

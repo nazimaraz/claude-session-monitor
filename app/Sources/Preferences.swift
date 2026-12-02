@@ -3,8 +3,7 @@ import AppKit
 import SwiftUI
 import UserNotifications
 
-/// UserDefaults keys (domain: local.claude-session-monitor.menubar). The macOS
-/// counterpart of the GSettings schema org.gnome.shell.extensions.claude-session-monitor.
+/// UserDefaults keys (domain: local.claude-session-monitor.menubar).
 enum PrefKey {
     static let minWorkingSeconds = "minWorkingSeconds"           // Int, default 10
     static let notifyOnlyWhenUnfocused = "notifyOnlyWhenUnfocused" // Bool, default true
