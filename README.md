@@ -74,6 +74,10 @@ This removes only what `install.sh` added:
 - **Menu bar icon:** the number next to it counts the sessions that are working or waiting.
   - The icon is dimmed when nothing is running.
   - It turns orange when a session is waiting for you.
+  - While a session works, a small walking robot replaces the icon, followed by what the
+    session is doing and how long the turn has run (`Running command  18m 43s`). Turn this
+    off with **Show activity in the menu bar** in Preferences, or hide only the time with
+    **Show how long the turn has run**.
 - **Menu:** lists live sessions, waiting first, then working, then idle. Each row shows:
   - the project folder name,
   - the state and time spent in it (ticks every second while the menu is open),
@@ -128,7 +132,8 @@ Claude Code ──hook (stdin JSON)──▶ csm-hook.sh ──atomic write─�
 | `UserPromptSubmit` | `state: working`, `last_prompt` (80 chars), `turn_started_at` |
 | `Stop` | `state: idle` |
 | `Notification` | `state: waiting` and `message`. Ignores `idle_prompt`, the ~60 s "waiting for your input" nudge, so idle sessions don't all turn "waiting". |
-| `PostToolUse` | `waiting → working`: a tool ran, so the permission prompt was answered. If there is no record yet, it creates one as `working`. Does nothing in other states. |
+| `PreToolUse` | `tool`: the tool about to run (shown as "Running command", "Editing"…). Also `waiting → working`, and creates a `working` record if there is none. An idle session stays idle. |
+| `PostToolUse` | clears `tool`. Also `waiting → working`: a tool ran, so the permission prompt was answered. If there is no record yet, it creates one as `working`. |
 | `SessionEnd` | delete the record |
 
 The hook always exits 0 and prints nothing. That matters because `UserPromptSubmit` stdout

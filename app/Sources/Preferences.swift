@@ -12,6 +12,8 @@ enum PrefKey {
     static let menuBarIcon = "menuBarIcon"                       // String (MenuBarIcon), default "code"
     static let showAllSessions = "showAllSessions"               // Bool, default true
     static let maxSessions = "maxSessions"                       // Int 1...999, default 10 (used when !showAllSessions)
+    static let showActivity = "showActivity"                     // Bool, default true: animation + label in the menu bar
+    static let showActivityTime = "showActivityTime"             // Bool, default true: elapsed clock after the label
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -22,6 +24,8 @@ enum PrefKey {
             menuBarIcon: MenuBarIcon.code.rawValue,
             showAllSessions: true,
             maxSessions: 10,
+            showActivity: true,
+            showActivityTime: true,
         ])
     }
 }
@@ -81,6 +85,8 @@ struct PreferencesView: View {
     @AppStorage(PrefKey.menuBarIcon) private var menuBarIcon = MenuBarIcon.code.rawValue
     @AppStorage(PrefKey.showAllSessions) private var showAllSessions = true
     @AppStorage(PrefKey.maxSessions) private var maxSessions = 10
+    @AppStorage(PrefKey.showActivity) private var showActivity = true
+    @AppStorage(PrefKey.showActivityTime) private var showActivityTime = true
     @State private var permission: UNAuthorizationStatus?
 
     let dataDirectory: URL
@@ -110,6 +116,12 @@ struct PreferencesView: View {
                         if clamped != value { maxSessions = clamped }
                     }
                 }
+                Toggle(isOn: $showActivity) {
+                    Text("Show activity in the menu bar")
+                    Text("While a session works: an animation and what it is doing")
+                }
+                Toggle("Show how long the turn has run", isOn: $showActivityTime)
+                    .disabled(!showActivity)
                 Picker("Menu bar icon", selection: $menuBarIcon) {
                     ForEach(MenuBarIcon.allCases) { icon in
                         Label(icon.label, systemImage: icon.idleSymbol).tag(icon.rawValue)

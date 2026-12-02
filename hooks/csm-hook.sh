@@ -3,7 +3,7 @@
 # Unofficial. Not affiliated with Anthropic.
 #
 # Wired into Claude Code hooks (SessionStart, UserPromptSubmit, Stop,
-# Notification, PostToolUse, SessionEnd). Reads the hook JSON from stdin and
+# Notification, PreToolUse, PostToolUse, SessionEnd). Reads the hook JSON from stdin and
 # keeps one record per session in $CSM_DATA_DIR/<session_id>.json.
 #
 # Rules: be fast, never block, never print to stdout (UserPromptSubmit stdout is
@@ -24,8 +24,8 @@ exec 3<&-
 [ -n "$input" ] || exit 0
 
 US=$'\x1f'   # unit separator: non-whitespace, so empty fields don't collapse
-IFS="$US" read -r event sid cwd ntype nmsg < <(
-  jq -r --arg us "$US" '[.hook_event_name, .session_id, .cwd, .notification_type, .message]
+IFS="$US" read -r event sid cwd ntype nmsg tool < <(
+  jq -r --arg us "$US" '[.hook_event_name, .session_id, .cwd, .notification_type, .message, .tool_name]
                         | map(. // "" | tostring | gsub("[\u001f\n\r]"; " ")) | join($us)' <<<"$input"
 )
 event="${event:-${1:-}}"
@@ -69,7 +69,7 @@ new_record() {
     --arg now "$now" --arg tp "${TERM_PROGRAM:-}" \
     '{session_id:$sid, cwd:$cwd, pid:$pid, started_at:$now, state:"idle",
       state_since:$now, turn_started_at:null, last_prompt:"", message:"",
-      term_program:$tp}'
+      tool:"", term_program:$tp}'
 }
 
 current() { # existing valid record, or a fresh one
@@ -97,10 +97,12 @@ case "$event" in
                     | if length > 80 then .[0:79] + "…" else . end' <<<"$input")
     out=$(current | jq --arg now "$now" --arg p "$prompt" '
       .state = "working" | .state_since = $now | .turn_started_at = $now
-      | .last_prompt = $p | .message = ""') && write_atomic "$out"
+      | .last_prompt = $p | .message = "" | .tool = ""') && write_atomic "$out"
     ;;
   Stop)
-    set_state idle
+    out=$(current | jq --arg now "$now" '
+      (if .state != "idle" then .state = "idle" | .state_since = $now else . end)
+      | .message = "" | .tool = ""') && write_atomic "$out"
     ;;
   Notification)
     # "idle_prompt" is Claude nudging after ~60s of inactivity at the prompt;
@@ -110,14 +112,15 @@ case "$event" in
     fi
     set_state waiting "$nmsg"
     ;;
-  PostToolUse)
-    # A tool ran, so any pending permission prompt was answered: waiting -> working.
-    # No record yet (installed mid-turn, cache cleared): we know it's working, so create one.
-    if [ ! -f "$file" ]; then
-      set_state working
-    elif [ "$(jq -r '.state' "$file")" = "waiting" ]; then
-      set_state working
-    fi
+  PreToolUse | PostToolUse)
+    # PreToolUse records the running tool (the menu bar shows e.g. "Running command");
+    # PostToolUse clears it. Either way a tool is moving, so any pending permission prompt
+    # was answered: waiting -> working. No record yet (installed mid-turn, cache cleared):
+    # we know it's working, so create one. An idle session stays idle.
+    [ "$event" = PreToolUse ] || tool=""
+    out=$(current | jq --arg now "$now" --arg tool "$tool" --argjson fresh "$([ -f "$file" ] && echo false || echo true)" '
+      (if $fresh or .state == "waiting" then .state = "working" | .state_since = $now | .message = "" else . end)
+      | .tool = (if .state == "working" then $tool else "" end)') && write_atomic "$out"
     ;;
   SessionEnd)
     rm -f "$file"

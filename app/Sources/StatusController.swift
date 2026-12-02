@@ -17,6 +17,14 @@ final class StatusController: NSObject, NSMenuDelegate {
     private var muteItem: NSMenuItem?
     private var defaultsObserver: NSObjectProtocol?
     private var iconChoice = MenuBarIcon.current
+    private var showActivity = UserDefaults.standard.bool(forKey: PrefKey.showActivity)
+    private var showActivityTime = UserDefaults.standard.bool(forKey: PrefKey.showActivityTime)
+    // menu bar activity (animation + label + clock) for the lead working session
+    private var activityLead: Session?
+    private var otherActive = 0
+    private var animTimer: Timer?
+    private var frameIndex = 0
+    private var lastActivityTitle: String?
 
     override init() {
         super.init()
@@ -32,8 +40,14 @@ final class StatusController: NSObject, NSMenuDelegate {
         // redraw when the icon is changed in Preferences
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, MenuBarIcon.current != self.iconChoice else { return }
+            guard let self else { return }
+            let show = UserDefaults.standard.bool(forKey: PrefKey.showActivity)
+            let time = UserDefaults.standard.bool(forKey: PrefKey.showActivityTime)
+            guard MenuBarIcon.current != self.iconChoice || show != self.showActivity
+                || time != self.showActivityTime else { return }
             self.iconChoice = MenuBarIcon.current
+            self.showActivity = show
+            self.showActivityTime = time
             self.updateButton()
         }
     }
@@ -42,6 +56,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         defaultsObserver = nil
         stopTicking()
+        stopAnimating()
         menu.delegate = nil
         menu.removeAllItems()
         rowItems.removeAll()
@@ -61,6 +76,26 @@ final class StatusController: NSObject, NSMenuDelegate {
         guard let button = statusItem?.button else { return }
         let active = sessions.filter { $0.state != .idle }.count
         let anyWaiting = sessions.contains { $0.state == .waiting }
+        let waiting = sessions.filter { $0.state == .waiting }.count
+        let working = sessions.filter { $0.state == .working }.count
+        button.toolTip = sessions.isEmpty
+            ? "Claude Session Monitor — no sessions"
+            : "Claude Session Monitor — \(waiting) waiting, \(working) working, \(sessions.count - waiting - working) idle"
+
+        // A waiting session keeps the orange icon so it stands out; otherwise show what the
+        // most recently started working session is doing.
+        if showActivity, !anyWaiting,
+           let lead = sessions.filter({ $0.state == .working }).max(by: { $0.turnOrStateDate < $1.turnOrStateDate }) {
+            activityLead = lead
+            otherActive = active - 1
+            button.appearsDisabled = false
+            startAnimating()
+            renderActivity()
+            return
+        }
+        activityLead = nil
+        lastActivityTitle = nil
+        stopAnimating()
 
         let symbol = active > 0 ? iconChoice.activeSymbol : iconChoice.idleSymbol
         var image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Claude sessions")
@@ -85,12 +120,46 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
         // dimmed when nothing is working or waiting
         button.appearsDisabled = active == 0
+    }
 
-        let waiting = sessions.filter { $0.state == .waiting }.count
-        let working = sessions.filter { $0.state == .working }.count
-        button.toolTip = sessions.isEmpty
-            ? "Claude Session Monitor — no sessions"
-            : "Claude Session Monitor — \(waiting) waiting, \(working) working, \(sessions.count - waiting - working) idle"
+    // MARK: - Menu bar activity
+
+    private func startAnimating() {
+        guard animTimer == nil else { return }
+        // Reduce Motion: hold one frame and only tick the clock.
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        frameIndex = 0
+        let t = Timer(timeInterval: still ? 1 : ActivitySprite.frameInterval, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if !still { self.frameIndex += 1 }
+            self.renderActivity()
+        }
+        // .common so it keeps running while a menu is open
+        RunLoop.main.add(t, forMode: .common)
+        animTimer = t
+    }
+
+    private func stopAnimating() {
+        animTimer?.invalidate()
+        animTimer = nil
+    }
+
+    /// Sprite frame + " Running command  18m 43s" (+N when other sessions are working too).
+    private func renderActivity() {
+        guard let button = statusItem?.button, let lead = activityLead else { return }
+        let frames = ActivitySprite.frames
+        button.image = frames[frameIndex % frames.count]
+        var text = " \(lead.activity)"
+        if showActivityTime {
+            text += "  \(DurationFormat.short(Date().timeIntervalSince(lead.turnOrStateDate)))"
+        }
+        if otherActive > 0 { text += "  +\(otherActive)" }
+        // Re-setting the title re-lays out the status item; the clock only changes once a second.
+        guard text != lastActivityTitle else { return }
+        lastActivityTitle = text
+        button.attributedTitle = NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
+        ])
     }
 
     // MARK: - Menu
@@ -230,7 +299,11 @@ final class StatusController: NSObject, NSMenuDelegate {
                 .foregroundColor: NSColor.secondaryLabelColor,
             ]))
         }
-        s.append(NSAttributedString(string: "   \(session.state.rawValue)", attributes: [
+        // "running command", "thinking"… while working; "waiting" / "idle" otherwise
+        let stateText = session.state == .working
+            ? session.activity.prefix(1).lowercased() + session.activity.dropFirst()
+            : session.state.rawValue
+        s.append(NSAttributedString(string: "   \(stateText)", attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium),
             .foregroundColor: session.state == .idle ? NSColor.secondaryLabelColor : color(for: session.state),
         ]))

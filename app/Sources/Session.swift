@@ -26,6 +26,7 @@ struct Session: Codable, Equatable {
     var turnStartedAt: String?
     var lastPrompt: String?
     var message: String?
+    var tool: String?
     var termProgram: String?
 
     enum CodingKeys: String, CodingKey {
@@ -36,7 +37,7 @@ struct Session: Codable, Equatable {
         case stateSince = "state_since"
         case turnStartedAt = "turn_started_at"
         case lastPrompt = "last_prompt"
-        case message
+        case message, tool
         case termProgram = "term_program"
     }
 
@@ -47,6 +48,40 @@ struct Session: Codable, Equatable {
 
     var stateSinceDate: Date { ISODate.parse(stateSince) ?? Date() }
     var turnStartedDate: Date? { turnStartedAt.flatMap(ISODate.parse) }
+
+    /// Start of the current turn, for the elapsed clock (falls back to the state change).
+    var turnOrStateDate: Date { turnStartedDate ?? stateSinceDate }
+
+    /// What the session is doing right now: "Running command", "Editing", "Thinking"…
+    var activity: String {
+        switch state {
+        case .waiting: return "Waiting for you"
+        case .idle: return "Idle"
+        case .working: return Self.label(forTool: tool ?? "")
+        }
+    }
+
+    static func label(forTool tool: String) -> String {
+        switch tool {
+        case "": return "Thinking"
+        case "Bash", "BashOutput": return "Running command"
+        case "Edit", "MultiEdit", "NotebookEdit": return "Editing"
+        case "Write": return "Writing"
+        case "Read": return "Reading"
+        case "Grep", "Glob", "LS": return "Searching"
+        case "WebFetch": return "Fetching web"
+        case "WebSearch": return "Searching web"
+        case "Task", "Agent": return "Delegating"
+        case "TodoWrite": return "Planning"
+        default:
+            // mcp__<server>__<tool> -> "Using <server>"
+            if tool.hasPrefix("mcp__") {
+                let server = tool.dropFirst(5).components(separatedBy: "__").first ?? ""
+                if !server.isEmpty, server.count <= 24 { return "Using \(server)" }
+            }
+            return "Using tool"
+        }
+    }
 
     /// Subtitle line: the permission/input message while waiting, else the last prompt.
     var subtitle: String {

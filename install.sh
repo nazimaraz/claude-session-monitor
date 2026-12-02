@@ -21,7 +21,7 @@ CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 SETTINGS="$CLAUDE_DIR/settings.json"
 APP_DEST="$HOME/Applications/$APP_NAME.app"
 AGENT_PLIST="$HOME/Library/LaunchAgents/$BUNDLE_ID.plist"
-EVENTS='["SessionStart","UserPromptSubmit","Stop","Notification","PostToolUse","SessionEnd"]'
+EVENTS='["SessionStart","UserPromptSubmit","Stop","Notification","PreToolUse","PostToolUse","SessionEnd"]'
 
 HOOKS_ONLY=0
 LOGIN_ITEM=1
