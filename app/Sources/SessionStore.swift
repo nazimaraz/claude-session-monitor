@@ -128,7 +128,11 @@ final class SessionStore {
         byId = next
         sessions = next.values.sorted { a, b in
             if a.state.sortRank != b.state.sortRank { return a.state.sortRank < b.state.sortRank }
-            if a.stateSinceDate != b.stateSinceDate { return a.stateSinceDate < b.stateSinceDate }
+            if a.stateSinceDate != b.stateSinceDate {
+                // idle: most recent first (a session limit drops the oldest);
+                // waiting / working: longest-running first
+                return a.state == .idle ? a.stateSinceDate > b.stateSinceDate : a.stateSinceDate < b.stateSinceDate
+            }
             return a.project.localizedCaseInsensitiveCompare(b.project) == .orderedAscending
         }
         // initial load: pass old == new so no transitions (and no notifications) are detected

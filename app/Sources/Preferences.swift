@@ -11,6 +11,7 @@ enum PrefKey {
     static let playSound = "playSound"                           // Bool, default true
     static let muteNotifications = "muteNotifications"           // Bool, default false
     static let menuBarIcon = "menuBarIcon"                       // String (MenuBarIcon), default "code"
+    static let maxSessions = "maxSessions"                       // Int, 0 = all, default 0
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -19,6 +20,7 @@ enum PrefKey {
             playSound: true,
             muteNotifications: false,
             menuBarIcon: MenuBarIcon.code.rawValue,
+            maxSessions: 0,
         ])
     }
 }
@@ -76,6 +78,7 @@ struct PreferencesView: View {
     @AppStorage(PrefKey.playSound) private var playSound = true
     @AppStorage(PrefKey.muteNotifications) private var muteNotifications = false
     @AppStorage(PrefKey.menuBarIcon) private var menuBarIcon = MenuBarIcon.code.rawValue
+    @AppStorage(PrefKey.maxSessions) private var maxSessions = 0
     @State private var permission: UNAuthorizationStatus?
 
     let dataDirectory: URL
@@ -84,6 +87,10 @@ struct PreferencesView: View {
     var body: some View {
         Form {
             Section("Appearance") {
+                Picker("Sessions shown in the menu", selection: $maxSessions) {
+                    Text("All").tag(0)
+                    ForEach([3, 5, 10, 15, 20], id: \.self) { n in Text("Last \(n)").tag(n) }
+                }
                 Picker("Menu bar icon", selection: $menuBarIcon) {
                     ForEach(MenuBarIcon.allCases) { icon in
                         Label(icon.label, systemImage: icon.idleSymbol).tag(icon.rawValue)

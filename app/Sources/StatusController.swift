@@ -134,7 +134,9 @@ final class StatusController: NSObject, NSMenuDelegate {
             empty.isEnabled = false
             menu.addItem(empty)
         }
-        for session in sessions {
+        let limit = UserDefaults.standard.integer(forKey: PrefKey.maxSessions)
+        let shown = limit > 0 ? Array(sessions.prefix(limit)) : sessions
+        for session in shown {
             let item = NSMenuItem(title: session.project, action: #selector(selectRow(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = session.sessionId
@@ -144,6 +146,11 @@ final class StatusController: NSObject, NSMenuDelegate {
             item.attributedTitle = Self.rowTitle(for: session, title: title)
             menu.addItem(item)
             rowItems.append((item, session, title))
+        }
+        if shown.count < sessions.count {
+            let more = NSMenuItem(title: "+\(sessions.count - shown.count) more (change in Preferences)", action: nil, keyEquivalent: "")
+            more.isEnabled = false
+            menu.addItem(more)
         }
 
         menu.addItem(.separator())
