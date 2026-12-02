@@ -28,6 +28,26 @@ jobs:
           test -f "$APP/Contents/Resources/AppIcon.icns"
           codesign --verify --verbose "$APP"
 
+      - name: Smoke-test the hook and the hook installer
+        run: |
+          BIN="$PWD/app/build/Claude Session Monitor.app/Contents/MacOS/ClaudeSessionMonitor"
+          T="$RUNNER_TEMP/csm"; mkdir -p "$T/data" "$T/claude"
+          # the hook: silent, exit 0, writes the record
+          out=$(printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"ci1","cwd":"/tmp/p","prompt":"hi"}' \
+                | CSM_DATA_DIR="$T/data" CLAUDE_CODE_ENTRYPOINT=cli "$BIN" --hook)
+          test -z "$out"
+          jq -e '.state == "working" and .last_prompt == "hi" and .entrypoint == "cli"' "$T/data/ci1.json"
+          printf '%s' '{"hook_event_name":"PreToolUse","session_id":"ci1","tool_name":"Bash"}' | CSM_DATA_DIR="$T/data" "$BIN" --hook
+          jq -e '.tool == "Bash"' "$T/data/ci1.json"
+          printf 'not json' | CSM_DATA_DIR="$T/data" "$BIN" --hook
+          # the installer: keeps other settings, is idempotent, removes cleanly
+          echo '{"model":"x","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"other"}]}]}}' > "$T/claude/settings.json"
+          CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --install-hooks
+          jq -e '.model == "x" and (.hooks | keys | length) == 7 and (.hooks.Stop | length) == 2' "$T/claude/settings.json"
+          CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --install-hooks | grep -q "already up to date"
+          CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --uninstall-hooks
+          jq -e '.model == "x" and (.hooks | keys) == ["Stop"] and .hooks.Stop[0].hooks[0].command == "other"' "$T/claude/settings.json"
+
       - name: Install shellcheck
         run: brew install shellcheck
 

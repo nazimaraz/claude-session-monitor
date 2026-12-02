@@ -186,6 +186,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         menuIsOpen = true
+        HookConnection.shared.refresh()   // settings.json may have changed behind our back
         rebuildMenu()
         startTicking()
     }
@@ -212,6 +213,15 @@ final class StatusController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         rowItems.removeAll()
 
+        if !HookConnection.shared.isConnected {
+            let connect = NSMenuItem(title: "Connect to Claude Code…", action: #selector(connectHooks(_:)), keyEquivalent: "")
+            connect.target = self
+            connect.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [.systemOrange]))
+            connect.toolTip = "The app needs its hooks in Claude Code's settings to see sessions."
+            menu.addItem(connect)
+            menu.addItem(.separator())
+        }
         if #available(macOS 14.0, *) {
             menu.addItem(.sectionHeader(title: "Claude Code sessions"))
         } else {
@@ -273,6 +283,20 @@ final class StatusController: NSObject, NSMenuDelegate {
         guard let id = sender.representedObject as? String,
               let session = sessions.first(where: { $0.sessionId == id }) else { return }
         onSelectSession?(session)
+    }
+
+    @objc private func connectHooks(_ sender: NSMenuItem) {
+        let connection = HookConnection.shared
+        if case .unreadable = connection.status {
+            onOpenPreferences?()
+        } else if !connection.connect() {
+            connection.showError()
+        }
+    }
+
+    /// Hook status changed: refresh the open menu's banner.
+    func hooksChanged() {
+        if menuIsOpen { rebuildMenu() }
     }
 
     @objc private func toggleMute(_ sender: NSMenuItem) {

@@ -50,6 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.preferences = preferences
         store.start()
         csmLog("watching \(store.directory.path)")
+
+        HookConnection.shared.onChange = { [weak status] in status?.hooksChanged() }
+        // after the menu bar item is up, so an alert at first launch has the app behind it
+        DispatchQueue.main.async { HookConnection.shared.setUpAtLaunch() }
         _ = DesktopSessions.shared.entry(forCliSessionId: "") // warm the desktop-session index
     }
 

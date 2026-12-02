@@ -4,6 +4,15 @@
 
 ### Added
 
+- The app is its own Claude Code hook handler (`ClaudeSessionMonitor --hook`), replacing
+  `hooks/csm-hook.sh`: no `jq` or bash script needed, and each event takes about half the
+  time. The record format is unchanged.
+- The app connects itself to Claude Code: at launch it asks before adding its hooks to
+  `settings.json` (backed up first; only our entries are touched), the menu shows
+  **Connect to Claude Code…** until it is connected, and **Preferences › Claude Code** has
+  Connect / Disconnect. Hooks of earlier versions, or for an older app location, are
+  replaced at launch. `--install-hooks` / `--uninstall-hooks` do the same from the command
+  line.
 - Menu bar activity: while a session works, the menu bar shows a small walking pixel robot,
   what the session is doing ("Running command", "Editing", "Thinking"…) and how long the
   turn has run, e.g. "Running command  18m 43s". "+N" counts other working sessions. A
@@ -23,6 +32,11 @@
 
 ### Changed
 
+- `install.sh` no longer needs `jq`; it lets the app write the hooks and deletes the old hook
+  script. `--hooks-only` is gone (the hooks are the app). `uninstall.sh` asks the app to
+  remove its hooks.
+- The hook log is on while `~/.cache/claude-session-monitor/csm-hook.log` exists, since the
+  app now owns the hook command in `settings.json`.
 - Working rows in the menu show the activity ("running command") instead of "working".
 - Menu rows are redrawn as two-line rows: project and title on the first line with the time
   and the APP/CLI tag pinned to the menu's right edge, the state and last prompt below. The

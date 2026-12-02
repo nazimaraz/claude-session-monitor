@@ -17,6 +17,7 @@ enum PrefKey {
     static let activityAnimation = "activityAnimation"           // String (ActivityAnimation), default "robot"
     static let activityColor = "activityColor"                   // String (ActivityColor), default "system"
     static let activityCustomColor = "activityCustomColor"       // String "#RRGGBB", used when activityColor == "custom"
+    static let hooksDeclined = "hooksDeclined"                   // Bool: said "Not Now" / disconnected; don't ask at launch
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -96,6 +97,7 @@ struct PreferencesView: View {
     @AppStorage(PrefKey.activityAnimation) private var activityAnimation = ActivityAnimation.robot.rawValue
     @AppStorage(PrefKey.activityColor) private var activityColor = ActivityColor.system.rawValue
     @AppStorage(PrefKey.activityCustomColor) private var activityCustomColor = "#D97757"
+    @ObservedObject private var connection = HookConnection.shared
     @State private var permission: UNAuthorizationStatus?
 
     let dataDirectory: URL
@@ -103,6 +105,36 @@ struct PreferencesView: View {
 
     var body: some View {
         Form {
+            Section("Claude Code") {
+                LabeledContent {
+                    switch connection.status {
+                    case .connected:
+                        Button("Disconnect") { connection.disconnect() }
+                    case .notConnected, .outdated:
+                        Button("Connect") { connection.connect() }
+                    case .unreadable:
+                        Button("Try Again") { connection.refresh() }
+                    }
+                } label: {
+                    switch connection.status {
+                    case .connected:
+                        Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    case .notConnected:
+                        Label("Not connected", systemImage: "circle.dashed")
+                    case .outdated:
+                        Label("Needs updating", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.orange)
+                    case .unreadable:
+                        Label("Can't read the settings", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    Text("Hooks in \(HookInstaller.settingsURL.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")) tell the app what your sessions do. Other settings stay as they are; a backup is saved before each change.")
+                }
+                if case .unreadable(let message) = connection.status {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+                if let error = connection.lastError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
+            }
             Section("Appearance") {
                 Toggle("Show all sessions in the menu", isOn: $showAllSessions)
                 if !showAllSessions {
@@ -206,7 +238,10 @@ struct PreferencesView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear(perform: refreshPermission)
+        .onAppear {
+            refreshPermission()
+            connection.refresh()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermission()
         }

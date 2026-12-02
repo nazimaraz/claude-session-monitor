@@ -20,11 +20,12 @@ or needs your input.
 - macOS with Apple Silicon. It has only been tried on **macOS 27 on Apple Silicon**. The
   build targets macOS 13 and later, and the build script uses the host's architecture, but
   Intel Macs and macOS versions before 27 have not been tried.
-- `jq` (`brew install jq`)
 - Swift compiler to build the app: Xcode or the Command Line Tools (`xcode-select --install`)
 
-There is no prebuilt or notarized download. `install.sh` compiles the app from source with
-`swiftc` and signs it ad hoc (`codesign --sign -`) on your machine.
+Nothing else: the app is its own Claude Code hook handler, so no `jq`, Node or scripts.
+
+There is no prebuilt or notarized download yet. `install.sh` compiles the app from source
+with `swiftc` and signs it ad hoc (`codesign --sign -`) on your machine.
 
 ## Install
 
@@ -32,20 +33,31 @@ There is no prebuilt or notarized download. `install.sh` compiles the app from s
 ./install.sh
 ```
 
-This does four things:
+This does three things:
 
-1. Copies `hooks/csm-hook.sh` to `~/.local/share/claude-session-monitor/`.
-2. Merges the hook entries into `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`).
+1. Builds the app with `swiftc` and installs it to `~/Applications/Claude Session Monitor.app`.
+2. Connects it to Claude Code: adds the hook entries to `~/.claude/settings.json` (or
+   `$CLAUDE_CONFIG_DIR/settings.json`). Each entry runs the app itself
+   (`"…/ClaudeSessionMonitor" --hook`).
    - It backs up the file first (`settings.json.csm-backup-<timestamp>`).
    - It never touches your other settings or hooks.
    - It is idempotent: running it twice adds nothing.
-3. Builds the app with `swiftc` and installs it to `~/Applications/Claude Session Monitor.app`.
-4. Adds a LaunchAgent so the app starts at login, and starts it now.
+   - It replaces the `csm-hook.sh` entries of earlier versions and deletes that script.
+3. Adds a LaunchAgent so the app starts at login, and starts it now.
 
 Options:
 
 - `--no-login-item`: install without the LaunchAgent.
-- `--hooks-only`: install only the hook script and the settings entries.
+
+### Connecting from the app
+
+The app can do step 2 on its own. If it starts without its hooks in place, it asks
+**Connect to Claude Code?** first, and the menu shows **Connect to Claude Code…** until it is
+connected. **Preferences › Claude Code** shows the state and has **Connect** / **Disconnect**.
+If the app moves, it updates the hook entries to its new location at its next launch.
+
+Delete the app only after **Disconnect** (or `./uninstall.sh`); otherwise Claude Code keeps
+calling a hook that no longer exists.
 
 The first time the app starts, macOS asks whether "Claude Session Monitor" may send
 notifications. If you missed or declined the prompt, macOS won't ask again. Turn on
@@ -62,10 +74,10 @@ session.
 ./uninstall.sh
 ```
 
-This removes only what `install.sh` added:
+This removes only what `install.sh` and the app added:
 
 - Our hook handlers in `settings.json` (it backs the file up first; other hooks stay).
-- The hook script directory.
+- The hook script of earlier versions, if still there.
 - The app and the LaunchAgent.
 - The session cache and the app's preferences.
 
@@ -124,10 +136,10 @@ defaults write local.claude-session-monitor.menubar minWorkingSeconds -int 30
 ## How it works
 
 ```
-Claude Code ──hook (stdin JSON)──▶ csm-hook.sh ──atomic write──▶ ~/.cache/claude-session-monitor/sessions/<id>.json
-                                                                        │ kqueue
-                                                                        ▼
-                                                        Claude Session Monitor.app (menu bar)
+Claude Code ──hook (stdin JSON)──▶ ClaudeSessionMonitor --hook ──atomic write──▶ ~/.cache/claude-session-monitor/sessions/<id>.json
+                                                                                        │ kqueue
+                                                                                        ▼
+                                                                        Claude Session Monitor.app (menu bar)
 ```
 
 | Hook | Effect |
@@ -141,9 +153,10 @@ Claude Code ──hook (stdin JSON)──▶ csm-hook.sh ──atomic write─�
 | `PostToolUse` | clears `tool`. Also `waiting → working`: a tool ran, so the permission prompt was answered. If there is no record yet, it creates one as `working`. |
 | `SessionEnd` | delete the record |
 
-The hook always exits 0 and prints nothing. That matters because `UserPromptSubmit` stdout
-would otherwise be added to Claude's context. It finds the Claude process by walking the
-`$PPID` chain.
+The hook is the app's own executable run with `--hook`: it handles the event and exits
+without starting the menu bar app (about 15 ms). It always exits 0 and prints nothing. That
+matters because `UserPromptSubmit` stdout would otherwise be added to Claude's context. It
+finds the Claude process by walking up the parent-process chain.
 
 Every 30 s the app deletes records whose `pid` no longer exists. This catches sessions in a
 terminal that was closed without `SessionEnd` firing. Records with a dead pid are hidden
@@ -244,7 +257,8 @@ To try the hook by hand:
 
 ```bash
 printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"t1","cwd":"/tmp/x","prompt":"hello"}' \
-  | CSM_DATA_DIR=/tmp/csm-test hooks/csm-hook.sh && cat /tmp/csm-test/t1.json
+  | CSM_DATA_DIR=/tmp/csm-test "app/build/Claude Session Monitor.app/Contents/MacOS/ClaudeSessionMonitor" --hook \
+  && cat /tmp/csm-test/t1.json
 ```
 
 ## Debugging
@@ -260,9 +274,11 @@ printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"t1","cwd":"/tmp
   status, errors) goes to `~/.cache/claude-session-monitor/app.log`.
 - Verbose app log to a file: launch the app with `CSM_DEBUG=1` as shown above. It logs every
   reload, notify/skip decision and prune.
-- Hook log: add `CSM_DEBUG=1` to the hook command in `settings.json`, then:
+- Hook log: the hook writes to `csm-hook.log` whenever that file exists. Create it to turn
+  logging on, delete it to turn it off:
 
   ```bash
+  touch ~/.cache/claude-session-monitor/csm-hook.log
   tail -f ~/.cache/claude-session-monitor/csm-hook.log
   ```
 
@@ -275,17 +291,22 @@ printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"t1","cwd":"/tmp
 ## Layout
 
 ```
-hooks/csm-hook.sh          hook script (bash + jq)
 scripts/csm-simulate.sh    fake session records for UI testing
 install.sh / uninstall.sh
 app/build.sh               swiftc → app/build/Claude Session Monitor.app (ad-hoc signed)
 app/make-icon.swift        renders the app icon (AppIcon.icns) at build time
 app/Info.plist             LSUIElement menu bar app, bundle id local.claude-session-monitor.menubar
 app/Sources/
-  main.swift               NSApplication bootstrap (accessory, no Dock icon)
+  main.swift               NSApplication bootstrap (accessory, no Dock icon); --hook,
+                           --install-hooks, --uninstall-hooks command-line modes
+  HookHandler.swift        the hook: stdin JSON → session record
+  HookInstaller.swift      adds/removes our entries in settings.json; first-launch prompt
   AppDelegate.swift        wiring, state-transition → notification logic, teardown
   SessionStore.swift       kqueue directory watch, decoding, 30 s pruning
-  StatusController.swift   NSStatusItem, badge, menu, 1 s ticker while open
+  StatusController.swift   NSStatusItem, badge, menu, menu bar activity, 1 s ticker while open
+  SessionRowView.swift     one menu row (custom view: time and APP/CLI tag at the right edge)
+  ActivitySprite.swift     menu bar animations and their colors
+  DesktopSessions.swift    maps sessions to the Claude desktop app's own session files
   Notifier.swift           UNUserNotificationCenter + osascript fallback
   Preferences.swift        UserDefaults keys + SwiftUI preferences window
   TerminalFocus.swift      find/focus the terminal owning a pid (best effort, TODO)
