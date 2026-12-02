@@ -1,9 +1,17 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-02
 
 ### Added
 
+- Ready-made downloads: the **Release** workflow builds a universal (Apple Silicon + Intel)
+  app for every `v*` tag and publishes it as a GitHub Release (`.dmg`, `.zip`, `SHA256SUMS`).
+  The app is signed ad hoc and not notarized, so the first launch needs **Open Anyway**.
+  `scripts/package.sh` does the same locally.
+- Run from the disk image or a temporary location, the app offers to move itself to
+  Applications before connecting, since the hooks point at it.
+- **Open at login** in Preferences (and as a checkbox when connecting), for the downloaded
+  app; the LaunchAgent from `install.sh` counts as on.
 - The app is its own Claude Code hook handler (`ClaudeSessionMonitor --hook`), replacing
   `hooks/csm-hook.sh`: no `jq` or bash script needed, and each event takes about half the
   time. The record format is unchanged.

@@ -259,8 +259,19 @@ final class HookConnection: ObservableObject {
             """
         alert.addButton(withTitle: "Connect")
         alert.addButton(withTitle: "Not Now")
+        // first run of a downloaded app: nothing starts it at login yet
+        var loginBox: NSButton?
+        if !LoginItem.isEnabled {
+            let box = NSButton(checkboxWithTitle: "Open Claude Session Monitor at login", target: nil, action: nil)
+            box.state = .on
+            alert.accessoryView = box
+            loginBox = box
+        }
         if alert.runModal() == .alertFirstButtonReturn {
             if !connect() { showError() }
+            if loginBox?.state == .on {
+                do { try LoginItem.set(true) } catch { csmLog("login item: \(error)") }
+            }
         } else {
             UserDefaults.standard.set(true, forKey: PrefKey.hooksDeclined)
         }

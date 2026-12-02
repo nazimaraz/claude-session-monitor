@@ -98,6 +98,8 @@ struct PreferencesView: View {
     @AppStorage(PrefKey.activityColor) private var activityColor = ActivityColor.system.rawValue
     @AppStorage(PrefKey.activityCustomColor) private var activityCustomColor = "#D97757"
     @ObservedObject private var connection = HookConnection.shared
+    @State private var openAtLogin = LoginItem.isEnabled
+    @State private var loginError: String?
     @State private var permission: UNAuthorizationStatus?
 
     let dataDirectory: URL
@@ -133,6 +135,20 @@ struct PreferencesView: View {
                 }
                 if let error = connection.lastError {
                     Text(error).font(.footnote).foregroundStyle(.red)
+                }
+                Toggle("Open at login", isOn: Binding(
+                    get: { openAtLogin },
+                    set: { on in
+                        do { try LoginItem.set(on); loginError = nil } catch { loginError = error.localizedDescription }
+                        openAtLogin = LoginItem.isEnabled
+                    }
+                ))
+                if LoginItem.needsApproval {
+                    Text("Allow it in System Settings › General › Login Items.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let loginError {
+                    Text(loginError).font(.footnote).foregroundStyle(.red)
                 }
             }
             Section("Appearance") {
@@ -241,6 +257,7 @@ struct PreferencesView: View {
         .onAppear {
             refreshPermission()
             connection.refresh()
+            openAtLogin = LoginItem.isEnabled
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermission()

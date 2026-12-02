@@ -1,0 +1,78 @@
+name: Release
+
+# Push a tag like v1.2.0 (matching CFBundleShortVersionString in app/Info.plist) to build the
+# universal app and publish it as a GitHub Release with the CHANGELOG section as notes.
+# Run it by hand (Actions › Release › Run workflow) to only build the packages, kept as a
+# workflow artifact.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="$(plutil -extract CFBundleShortVersionString raw app/Info.plist)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match app/Info.plist version $version"
+            exit 1
+          fi
+
+      - name: Build and package
+        run: scripts/package.sh
+
+      - name: Check the packages
+        run: |
+          cd dist
+          shasum -a 256 -c SHA256SUMS
+          mnt="$(mktemp -d)"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" ClaudeSessionMonitor-*.dmg
+          app="$mnt/Claude Session Monitor.app"
+          codesign --verify --strict "$app"
+          lipo -archs "$app/Contents/MacOS/ClaudeSessionMonitor" | tr ' ' '\n' | sort | paste -sd' ' - | grep -qx "arm64 x86_64"
+          test -L "$mnt/Applications"
+          hdiutil detach -quiet "$mnt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClaudeSessionMonitor
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # this version's CHANGELOG section ("## 1.2.0 — date" up to the next "## ")
+          awk -v v="$version" '
+            $0 ~ "^## " v "( |$)" { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md >notes.md
+          [ -s notes.md ] || { echo "::error::no '## $version' section in CHANGELOG.md"; exit 1; }
+          cat >>notes.md <<'NOTES'
+
+          ---
+
+          ### Install
+
+          1. Download `ClaudeSessionMonitor-*.dmg`, open it, and drag **Claude Session Monitor** into **Applications**.
+          2. Open it from Applications. The app is not notarized by Apple, so macOS blocks the first launch:
+             open **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to
+             "Claude Session Monitor", then confirm.
+          3. Click **Connect** when the app asks to connect to Claude Code.
+
+          Unofficial. Not affiliated with Anthropic.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Claude Session Monitor $version" --notes-file notes.md

@@ -17,17 +17,32 @@ or needs your input.
 
 ## Requirements
 
-- macOS with Apple Silicon. It has only been tried on **macOS 27 on Apple Silicon**. The
-  build targets macOS 13 and later, and the build script uses the host's architecture, but
-  Intel Macs and macOS versions before 27 have not been tried.
-- Swift compiler to build the app: Xcode or the Command Line Tools (`xcode-select --install`)
+- macOS 13 or later, Apple Silicon or Intel. It has only been tried on **macOS 27 on Apple
+  Silicon**; Intel Macs and macOS versions before 27 have not been tried.
+- Claude Code (the CLI, or the Code tab of the Claude desktop app).
 
 Nothing else: the app is its own Claude Code hook handler, so no `jq`, Node or scripts.
 
-There is no prebuilt or notarized download yet. `install.sh` compiles the app from source
-with `swiftc` and signs it ad hoc (`codesign --sign -`) on your machine.
-
 ## Install
+
+### Download
+
+1. Download `ClaudeSessionMonitor-<version>.dmg` from
+   [Releases](https://github.com/nazimaraz/claude-session-monitor/releases/latest), open it, and
+   drag **Claude Session Monitor** into **Applications**.
+2. Open it from Applications. The app is signed ad hoc, not notarized by Apple, so macOS
+   blocks the first launch: open **System Settings › Privacy & Security**, scroll down and
+   click **Open Anyway** next to "Claude Session Monitor", then confirm. This is needed once.
+3. The app asks **Connect to Claude Code?** Click **Connect**. Leave **Open Claude Session
+   Monitor at login** checked to have it start with your Mac.
+
+Started from the disk image or from Downloads before moving it, the app offers to move
+itself to Applications first: Claude Code runs it for every session, so it needs a
+permanent place.
+
+### Build from source
+
+Needs the Swift compiler: Xcode or the Command Line Tools (`xcode-select --install`).
 
 ```bash
 ./install.sh
@@ -35,7 +50,8 @@ with `swiftc` and signs it ad hoc (`codesign --sign -`) on your machine.
 
 This does three things:
 
-1. Builds the app with `swiftc` and installs it to `~/Applications/Claude Session Monitor.app`.
+1. Builds the app with `swiftc` (signed ad hoc on your machine, so macOS doesn't block it)
+   and installs it to `~/Applications/Claude Session Monitor.app`.
 2. Connects it to Claude Code: adds the hook entries to `~/.claude/settings.json` (or
    `$CLAUDE_CONFIG_DIR/settings.json`). Each entry runs the app itself
    (`"…/ClaudeSessionMonitor" --hook`).
@@ -51,10 +67,10 @@ Options:
 
 ### Connecting from the app
 
-The app can do step 2 on its own. If it starts without its hooks in place, it asks
-**Connect to Claude Code?** first, and the menu shows **Connect to Claude Code…** until it is
-connected. **Preferences › Claude Code** shows the state and has **Connect** / **Disconnect**.
-If the app moves, it updates the hook entries to its new location at its next launch.
+If the app starts without its hooks in place, it asks **Connect to Claude Code?** first, and
+the menu shows **Connect to Claude Code…** until it is connected. **Preferences › Claude
+Code** shows the state, has **Connect** / **Disconnect**, and **Open at login**. If the app
+moves, it updates the hook entries to its new location at its next launch.
 
 Delete the app only after **Disconnect** (or `./uninstall.sh`); otherwise Claude Code keeps
 calling a hook that no longer exists.
@@ -69,6 +85,9 @@ appear as coming from Script Editor, and clicking one opens Script Editor instea
 session.
 
 ## Uninstall
+
+Downloaded app: **Preferences › Claude Code › Disconnect**, then quit it and move it to the
+Trash. Or run `./uninstall.sh` from a checkout, which does it all:
 
 ```bash
 ./uninstall.sh
@@ -288,10 +307,33 @@ printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"t1","cwd":"/tmp
   app/build.sh && ./install.sh
   ```
 
+## Releasing
+
+1. Set `CFBundleShortVersionString` (and bump `CFBundleVersion`) in `app/Info.plist`.
+2. Rename `## Unreleased` in `CHANGELOG.md` to `## <version> — <date>`.
+3. Commit, then tag and push:
+
+   ```bash
+   git tag v1.2.0 && git push origin v1.2.0
+   ```
+
+The **Release** workflow checks that the tag matches the version, builds a universal
+(Apple Silicon + Intel) app with `scripts/package.sh`, and publishes a GitHub Release with the
+`.dmg`, `.zip` and `SHA256SUMS`, using that CHANGELOG section as the notes. Running the
+workflow by hand only builds the packages (kept as a workflow artifact). To package locally:
+
+```bash
+scripts/package.sh   # -> dist/
+```
+
+The app is signed ad hoc, not with a Developer ID, and not notarized, so macOS asks users to
+confirm the first launch (see [Install](#download)).
+
 ## Layout
 
 ```
 scripts/csm-simulate.sh    fake session records for UI testing
+scripts/package.sh         universal build → dist/*.dmg, *.zip, SHA256SUMS (Release workflow)
 install.sh / uninstall.sh
 app/build.sh               swiftc → app/build/Claude Session Monitor.app (ad-hoc signed)
 app/make-icon.swift        renders the app icon (AppIcon.icns) at build time
@@ -301,6 +343,7 @@ app/Sources/
                            --install-hooks, --uninstall-hooks command-line modes
   HookHandler.swift        the hook: stdin JSON → session record
   HookInstaller.swift      adds/removes our entries in settings.json; first-launch prompt
+  AppPlacement.swift       move-to-Applications on first launch; open at login
   AppDelegate.swift        wiring, state-transition → notification logic, teardown
   SessionStore.swift       kqueue directory watch, decoding, 30 s pruning
   StatusController.swift   NSStatusItem, badge, menu, menu bar activity, 1 s ticker while open

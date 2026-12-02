@@ -53,7 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         HookConnection.shared.onChange = { [weak status] in status?.hooksChanged() }
         // after the menu bar item is up, so an alert at first launch has the app behind it
-        DispatchQueue.main.async { HookConnection.shared.setUpAtLaunch() }
+        DispatchQueue.main.async {
+            // the hooks will point at this copy, so it has to be in a permanent place first
+            if AppPlacement.isTemporary { AppPlacement.offerMove(); return }
+            HookConnection.shared.setUpAtLaunch()
+        }
         _ = DesktopSessions.shared.entry(forCliSessionId: "") // warm the desktop-session index
     }
 
