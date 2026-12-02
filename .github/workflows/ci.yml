@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: swiftc --version
+
+      - name: Build the app
+        run: app/build.sh
+
+      - name: Check the bundle
+        run: |
+          APP="app/build/Claude Session Monitor.app"
+          plutil -lint "$APP/Contents/Info.plist"
+          test -x "$APP/Contents/MacOS/ClaudeSessionMonitor"
+          test -f "$APP/Contents/Resources/AppIcon.icns"
+          codesign --verify --verbose "$APP"
+
+      - name: Install shellcheck
+        run: brew install shellcheck
+
+      - name: Shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
