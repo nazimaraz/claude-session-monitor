@@ -7,7 +7,8 @@ import AppKit
 ///
 /// The desktop app keeps one metadata file per session at
 /// ~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_<id>.json
-/// with `sessionId` (local_…), `cliSessionId`, `title`, `isArchived` and `lastActivityAt`.
+/// with `sessionId` (local_…), `cliSessionId`, `title`, `isArchived`, `lastActivityAt` and
+/// `lastFocusedAt` (ms since 1970: when the session was last opened in the app).
 /// These are internal, undocumented files: if their format changes, lookups simply fail
 /// and the caller falls back to focusing the terminal.
 final class DesktopSessions {
@@ -17,6 +18,8 @@ final class DesktopSessions {
         let cliIds: Set<String>
         let isArchived: Bool
         let lastActivity: Double
+        /// When the session was last opened in the app, or nil if the file doesn't say.
+        let lastFocused: Date?
     }
 
     static let shared = DesktopSessions()
@@ -38,6 +41,15 @@ final class DesktopSessions {
                 return a.lastActivity > b.lastActivity
             }
             .first
+    }
+
+    /// The session the app shows now (or showed last): the one opened most recently.
+    /// nil if no file records `lastFocusedAt`.
+    func focusedEntry() -> Entry? {
+        refresh()
+        return cache.values.compactMap(\.entry)
+            .filter { !$0.isArchived && $0.lastFocused != nil }
+            .max { $0.lastFocused! < $1.lastFocused! }
     }
 
     /// Opens the session in the Claude desktop app. Returns false if there is none.
@@ -81,6 +93,7 @@ final class DesktopSessions {
         let title = (obj["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Entry(localId: localId, title: title, cliIds: cliIds,
                      isArchived: obj["isArchived"] as? Bool ?? false,
-                     lastActivity: (obj["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0)
+                     lastActivity: (obj["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0,
+                     lastFocused: (obj["lastFocusedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) })
     }
 }

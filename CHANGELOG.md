@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Colored counts in the menu bar: blue for sessions that finished since you last looked
+  (cleared by opening that session in the Claude app or switching to its terminal, clicking
+  its row, a new prompt, or **Clear finished** in the menu), orange for
+  sessions waiting for you. Finished sessions show as `finished` in the menu. Colors and
+  an on/off switch are in Preferences.
 - New README media: a screen recording of the menu bar and menu at work (`docs/demo.gif`)
   and a screenshot of the new menu rows.
 - `scripts/csm-simulate.sh` sets a tool and an APP/CLI source for its demo sessions.

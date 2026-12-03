@@ -19,6 +19,8 @@ final class SessionRowView: NSView {
     private var session: Session
     private let title: String?
     private let surface: SessionSurface?
+    /// Idle, but finished since the user last looked: shown as "finished" in its badge color.
+    private let finished: Bool
 
     private let dot = NSImageView()
     private let nameField = NSTextField(labelWithString: "")
@@ -42,22 +44,23 @@ final class SessionRowView: NSView {
     private static var pillWidth: CGFloat { pillImage(.app, selected: false).size.width }
 
     /// The width that fits every row without truncating (clamped to a sensible range).
-    static func preferredWidth(for rows: [(session: Session, title: String?)]) -> CGFloat {
+    static func preferredWidth(for rows: [(session: Session, title: String?, finished: Bool)]) -> CGFloat {
         let lead = inset + dotSize + dotGap
         let columns = timeGap + timeWidth + pillGap + pillWidth + inset
         var width: CGFloat = 320
         for row in rows {
             let name = headline(row.session, row.title, selected: false).size().width
-            let detail = detailLine(row.session, selected: false).size().width
+            let detail = detailLine(row.session, finished: row.finished, selected: false).size().width
             width = max(width, lead + name + columns, lead + detail + inset)
         }
         return min(ceil(width), 620)
     }
 
-    init(session: Session, title: String?, surface: SessionSurface?, width: CGFloat) {
+    init(session: Session, title: String?, surface: SessionSurface?, finished: Bool = false, width: CGFloat) {
         self.session = session
         self.title = title
         self.surface = surface
+        self.finished = finished
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.height))
         autoresizingMask = [.width]   // stretch with the menu, keeping the right column at its edge
 
@@ -132,9 +135,9 @@ final class SessionRowView: NSView {
 
     private func applyContent() {
         let selected = isHighlighted
-        dot.image = Self.dotImage(for: session.state, selected: selected)
+        dot.image = Self.dotImage(for: session.state, finished: finished, selected: selected)
         nameField.attributedStringValue = Self.headline(session, title, selected: selected)
-        detailField.attributedStringValue = Self.detailLine(session, selected: selected)
+        detailField.attributedStringValue = Self.detailLine(session, finished: finished, selected: selected)
         timeField.textColor = selected ? .selectedMenuItemTextColor : .secondaryLabelColor
         timeField.stringValue = Self.elapsed(session)
         if let surface { pill.image = Self.pillImage(surface, selected: selected) }
@@ -163,11 +166,12 @@ final class SessionRowView: NSView {
     }
 
     /// "running command · last prompt": the state in its color, then the prompt or message.
-    private static func detailLine(_ session: Session, selected: Bool) -> NSAttributedString {
+    private static func detailLine(_ session: Session, finished: Bool, selected: Bool) -> NSAttributedString {
         let stateText = session.state == .working
             ? session.activity.prefix(1).lowercased() + session.activity.dropFirst()
-            : session.state.rawValue
-        let stateColor = session.state == .idle ? NSColor.secondaryLabelColor : color(for: session.state)
+            : finished ? "finished" : session.state.rawValue
+        let stateColor = finished ? ActivityColor.badgeColor(.finished)
+            : session.state == .idle ? NSColor.secondaryLabelColor : color(for: session.state)
         let s = NSMutableAttributedString(string: stateText, attributes: [
             .font: stateFont,
             .foregroundColor: selected ? NSColor.selectedMenuItemTextColor : stateColor,
@@ -191,20 +195,21 @@ final class SessionRowView: NSView {
 
     static func color(for state: SessionState) -> NSColor {
         switch state {
-        case .waiting: return .systemOrange
+        case .waiting: return ActivityColor.badgeColor(.waiting)
         case .working: return .systemGreen
         case .idle: return .tertiaryLabelColor
         }
     }
 
-    private static func dotImage(for state: SessionState, selected: Bool) -> NSImage {
-        let fill = selected ? NSColor.selectedMenuItemTextColor : color(for: state)
+    private static func dotImage(for state: SessionState, finished: Bool, selected: Bool) -> NSImage {
+        let fill = selected ? NSColor.selectedMenuItemTextColor
+            : finished ? ActivityColor.badgeColor(.finished) : color(for: state)
         let image = NSImage(size: NSSize(width: dotSize, height: dotSize), flipped: false) { rect in
             fill.setFill()
             NSBezierPath(ovalIn: rect).fill()
             return true
         }
-        image.accessibilityDescription = state.rawValue
+        image.accessibilityDescription = finished ? "finished" : state.rawValue
         return image
     }
 

@@ -102,9 +102,19 @@ This removes only what `install.sh` and the app added:
 
 ## Usage
 
-- **Menu bar icon:** the number next to it counts the sessions that are working or waiting.
-  - The icon is dimmed when nothing is running.
-  - It turns orange when a session is waiting for you.
+- **Menu bar icon:** the plain number next to it counts the sessions that are working.
+  Colored counts follow it:
+  - orange: sessions waiting for you (a permission prompt or a question). The icon turns
+    orange too.
+  - blue: sessions that finished since you last looked. In the menu they show as
+    `finished` until then. A session stops counting when you look at it (for the Claude
+    desktop app, open that session in the app; for a terminal, switch to the terminal app),
+    click its row, or send it a new prompt. **Clear finished** in the menu clears them all.
+    It doesn't count if it was on screen when it finished.
+
+  Both colors can be changed in Preferences, and **Show counts in the menu bar** turns the
+  colored counts off (the number then counts working and waiting sessions). The icon is
+  dimmed when nothing is running or newly finished.
   - While a session works, a small walking robot replaces the icon, followed by what the
     session is doing and how long the turn has run (`Running command  18m 43s`). Turn this
     off with **Show activity in the menu bar** in Preferences, or hide only the time with
@@ -116,7 +126,8 @@ This removes only what `install.sh` and the app added:
     the time in the current state (ticks every second while the menu is open) and an **APP**
     or **CLI** tag at the right edge: the Claude desktop app, or a terminal/editor (VS Code
     and other editors count as CLI),
-  - second line: what it is doing (`waiting`, `running command`, `editing`, `idle`…), then
+  - second line: what it is doing (`waiting`, `running command`, `editing`, `finished`,
+    `idle`…), then
     the last prompt, or the permission message while waiting.
 - **Clicking a row** (or a notification) opens that session:
   - **Sessions in the Claude desktop app (Code tab):** opens that exact session through the
@@ -126,7 +137,8 @@ This removes only what `install.sh` and the app added:
     front.
 
   See [Known limitations](#known-limitations) for how far both of these go.
-- **Footer:** Mute notifications, Preferences…, Quit.
+- **Footer:** Clear finished (while any session counts as finished), Mute notifications,
+  Preferences…, Quit.
 
 ### Notifications
 
@@ -151,6 +163,9 @@ Clicking a notification opens that session, the same way as clicking its row.
 | `activityAnimation` | `robot` | Menu bar animation: `robot`, `mascot`, `dots`, `bars`, `spinner`, `pulse`, `sparkle` |
 | `activityColor` | `system` | Animation color: `system` (menu bar black/white), `accent`, `claude`, `orange`, `red`, `pink`, `purple`, `blue`, `teal`, `green`, `yellow`, `custom` |
 | `activityCustomColor` | `#D97757` | The color used when `activityColor` is `custom`, as `#RRGGBB` |
+| `showBadges` | true | Show colored counts in the menu bar for waiting sessions and for sessions that finished since you last looked |
+| `waitingBadgeColor` | `orange` | Color of the waiting count, the icon while a session waits, and waiting rows: `accent`, `claude`, `orange`, `red`, `pink`, `purple`, `blue`, `teal`, `green`, `yellow` |
+| `finishedBadgeColor` | `blue` | Color of the finished count and of finished rows; same values as `waitingBadgeColor` |
 
 You can also set these from the command line, e.g.:
 
@@ -249,6 +264,10 @@ one runs, otherwise empty. `entrypoint` is empty when Claude Code doesn't set
 - **Terminal sessions:** clicking a row or a notification brings the terminal *app* to the
   front, not the tab or window running the session. Sessions inside tmux, screen or ssh may
   not find a terminal at all. See the TODO in `app/Sources/TerminalFocus.swift`.
+- **Finished count:** which session the Claude desktop app shows is read from the same
+  internal files (`lastFocusedAt`); if that field goes away, a finished desktop session only
+  stops counting when you click its row, use **Clear finished** or send it a prompt. For terminal sessions, any
+  window or tab of the terminal app counts as looking at it.
 - **Claude desktop app sessions:** mapping a CLI session to its desktop session relies on
   the desktop app's internal, undocumented files in
   `~/Library/Application Support/Claude/claude-code-sessions/`. If their format changes, the
@@ -362,6 +381,7 @@ app/Sources/
   StatusController.swift   NSStatusItem, badge, menu, menu bar activity, 1 s ticker while open
   SessionRowView.swift     one menu row (custom view: time and APP/CLI tag at the right edge)
   ActivitySprite.swift     menu bar animations and their colors
+  MenuBarBadge.swift       colored waiting / finished counts in the menu bar
   DesktopSessions.swift    maps sessions to the Claude desktop app's own session files
   Notifier.swift           UNUserNotificationCenter + osascript fallback
   Preferences.swift        UserDefaults keys + SwiftUI preferences window

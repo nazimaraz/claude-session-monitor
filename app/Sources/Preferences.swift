@@ -17,6 +17,9 @@ enum PrefKey {
     static let activityAnimation = "activityAnimation"           // String (ActivityAnimation), default "robot"
     static let activityColor = "activityColor"                   // String (ActivityColor), default "system"
     static let activityCustomColor = "activityCustomColor"       // String "#RRGGBB", used when activityColor == "custom"
+    static let showBadges = "showBadges"                         // Bool, default true: colored waiting/finished counts
+    static let waitingBadgeColor = "waitingBadgeColor"           // String (ActivityColor.badgeChoices), default "orange"
+    static let finishedBadgeColor = "finishedBadgeColor"         // String (ActivityColor.badgeChoices), default "blue"
     static let hooksDeclined = "hooksDeclined"                   // Bool: said "Not Now" / disconnected; don't ask at launch
 
     static func registerDefaults() {
@@ -33,6 +36,9 @@ enum PrefKey {
             activityAnimation: ActivityAnimation.robot.rawValue,
             activityColor: ActivityColor.system.rawValue,
             activityCustomColor: "#D97757",
+            showBadges: true,
+            waitingBadgeColor: ActivityColor.orange.rawValue,
+            finishedBadgeColor: ActivityColor.blue.rawValue,
         ])
     }
 }
@@ -97,6 +103,9 @@ struct PreferencesView: View {
     @AppStorage(PrefKey.activityAnimation) private var activityAnimation = ActivityAnimation.robot.rawValue
     @AppStorage(PrefKey.activityColor) private var activityColor = ActivityColor.system.rawValue
     @AppStorage(PrefKey.activityCustomColor) private var activityCustomColor = "#D97757"
+    @AppStorage(PrefKey.showBadges) private var showBadges = true
+    @AppStorage(PrefKey.waitingBadgeColor) private var waitingBadgeColor = ActivityColor.orange.rawValue
+    @AppStorage(PrefKey.finishedBadgeColor) private var finishedBadgeColor = ActivityColor.blue.rawValue
     @ObservedObject private var connection = HookConnection.shared
     @State private var openAtLogin = LoginItem.isEnabled
     @State private var loginError: String?
@@ -205,6 +214,21 @@ struct PreferencesView: View {
                 }
                 Toggle("Show how long the turn has run", isOn: $showActivityTime)
                     .disabled(!showActivity)
+                Toggle(isOn: $showBadges) {
+                    Text("Show counts in the menu bar")
+                    Text("Sessions waiting for you, and sessions that finished since you last looked")
+                }
+                Picker("Waiting color", selection: $waitingBadgeColor) {
+                    ForEach(ActivityColor.badgeChoices) { c in
+                        Text(c.label).tag(c.rawValue)
+                    }
+                }
+                Picker("Finished color", selection: $finishedBadgeColor) {
+                    ForEach(ActivityColor.badgeChoices) { c in
+                        Text(c.label).tag(c.rawValue)
+                    }
+                }
+                .disabled(!showBadges)
                 Picker("Menu bar icon", selection: $menuBarIcon) {
                     ForEach(MenuBarIcon.allCases) { icon in
                         Label(icon.label, systemImage: icon.idleSymbol).tag(icon.rawValue)

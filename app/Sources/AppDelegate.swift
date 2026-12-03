@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         store.onChange = { [weak self, weak store] old, new in
             guard let self, let store else { return }
-            self.status?.update(sessions: store.sessions)
+            self.status?.update(sessions: store.sessions, old: old)
             self.handleTransitions(old: old, new: new)
         }
 

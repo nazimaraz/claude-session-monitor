@@ -31,6 +31,13 @@ final class StatusController: NSObject, NSMenuDelegate {
     private var animTimer: Timer?
     private var frameIndex = 0
     private var lastActivityTitle: String?
+    // sessions that went working -> idle since the user last looked, with when they finished
+    private var finishedUnseen: [String: Date] = [:]
+    private var seenTimer: Timer?
+    private var finishedBadge = 0
+    private var showBadges = UserDefaults.standard.bool(forKey: PrefKey.showBadges)
+    private var badgeColors = StatusController.badgeColorKey()
+    private var workspaceObserver: NSObjectProtocol?
 
     override init() {
         super.init()
@@ -54,8 +61,13 @@ final class StatusController: NSObject, NSMenuDelegate {
             let hex = UserDefaults.standard.string(forKey: PrefKey.activityCustomColor)
             let looksChanged = style != self.animation || color != self.animationColor
                 || (color == .custom && hex != self.animationCustomHex)
+            let badges = UserDefaults.standard.bool(forKey: PrefKey.showBadges)
+            let badgeColors = Self.badgeColorKey()
             guard MenuBarIcon.current != self.iconChoice || show != self.showActivity
-                || time != self.showActivityTime || looksChanged else { return }
+                || time != self.showActivityTime || looksChanged
+                || badges != self.showBadges || badgeColors != self.badgeColors else { return }
+            self.showBadges = badges
+            self.badgeColors = badgeColors
             if looksChanged {
                 if style != self.animation { self.stopAnimating() }   // restart at the new style's speed
                 self.animation = style
@@ -68,11 +80,24 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.showActivityTime = time
             self.updateButton()
         }
+        // switching to a session's terminal, or to the Claude app showing it, counts as seeing it
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.dropSeen()
+        }
+    }
+
+    private static func badgeColorKey() -> String {
+        "\(ActivityColor.badge(.waiting).rawValue)/\(ActivityColor.badge(.finished).rawValue)"
     }
 
     func tearDown() {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         defaultsObserver = nil
+        if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
+        workspaceObserver = nil
+        seenTimer?.invalidate()
+        seenTimer = nil
         stopTicking()
         stopAnimating()
         menu.delegate = nil
@@ -82,10 +107,71 @@ final class StatusController: NSObject, NSMenuDelegate {
         statusItem = nil
     }
 
-    func update(sessions: [Session]) {
+    /// `old` is the previous records by session id, to spot sessions that just finished.
+    func update(sessions: [Session], old: [String: Session] = [:]) {
         self.sessions = sessions
+        trackFinished(old: old)
         updateButton()
         if menuIsOpen { rebuildMenu() }
+    }
+
+    /// A session that went working -> idle counts as finished until the user looks at it
+    /// (see `isOnScreen`), opens it from its row, or uses "Clear finished". Not when it is on
+    /// screen as it finishes. It stops counting once it starts another turn or ends.
+    private func trackFinished(old: [String: Session]) {
+        let now = Date()
+        for session in sessions where session.state == .idle && old[session.sessionId]?.state == .working {
+            if isOnScreen(session) { continue }
+            finishedUnseen[session.sessionId] = now
+        }
+        let idle = Set(sessions.filter { $0.state == .idle }.map(\.sessionId))
+        finishedUnseen = finishedUnseen.filter { idle.contains($0.key) }
+        updateSeenTimer()
+    }
+
+    /// Whether the user is looking at the session now. A terminal session: its terminal app is
+    /// in front (which tab is unknown). A Claude desktop session: the app is in front and
+    /// shows that session, i.e. it is the one opened most recently there.
+    private func isOnScreen(_ session: Session) -> Bool {
+        guard let pid = session.pid, let owner = TerminalFocus.owningApp(of: pid),
+              owner.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier
+        else { return false }
+        guard let entry = DesktopSessions.shared.entry(forCliSessionId: session.sessionId) else { return true }
+        return DesktopSessions.shared.focusedEntry()?.localId == entry.localId
+    }
+
+    /// Forget finished sessions the user has looked at: on screen now, or (desktop sessions)
+    /// opened in the Claude app since they finished.
+    private func dropSeen() {
+        guard !finishedUnseen.isEmpty else { return }
+        let seen = sessions.filter { session in
+            guard let finishedAt = finishedUnseen[session.sessionId] else { return false }
+            if let focused = DesktopSessions.shared.entry(forCliSessionId: session.sessionId)?.lastFocused,
+               focused > finishedAt { return true }
+            return isOnScreen(session)
+        }
+        guard !seen.isEmpty else { return }
+        for session in seen { finishedUnseen[session.sessionId] = nil }
+        updateSeenTimer()
+        updateButton()
+        if menuIsOpen { rebuildMenu() }
+    }
+
+    /// Switching sessions inside the Claude app fires no notification, so while some finished
+    /// session is unseen, check every 2 s.
+    private func updateSeenTimer() {
+        if finishedUnseen.isEmpty {
+            seenTimer?.invalidate()
+            seenTimer = nil
+        } else if seenTimer == nil {
+            let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.dropSeen() }
+            RunLoop.main.add(t, forMode: .common)
+            seenTimer = t
+        }
+    }
+
+    private func isFinishedUnseen(_ session: Session) -> Bool {
+        showBadges && finishedUnseen[session.sessionId] != nil
     }
 
     // MARK: - Panel button
@@ -96,9 +182,12 @@ final class StatusController: NSObject, NSMenuDelegate {
         let anyWaiting = sessions.contains { $0.state == .waiting }
         let waiting = sessions.filter { $0.state == .waiting }.count
         let working = sessions.filter { $0.state == .working }.count
-        button.toolTip = sessions.isEmpty
+        let finished = showBadges ? finishedUnseen.count : 0
+        var tip = sessions.isEmpty
             ? "Claude Session Monitor — no sessions"
             : "Claude Session Monitor — \(waiting) waiting, \(working) working, \(sessions.count - waiting - working) idle"
+        if finished > 0 { tip += " (\(finished) finished since you last looked)" }
+        button.toolTip = tip
 
         // A waiting session keeps the orange icon so it stands out; otherwise show what the
         // most recently started working session is doing.
@@ -106,6 +195,8 @@ final class StatusController: NSObject, NSMenuDelegate {
            let lead = sessions.filter({ $0.state == .working }).max(by: { $0.turnOrStateDate < $1.turnOrStateDate }) {
             activityLead = lead
             otherActive = active - 1
+            finishedBadge = finished
+            lastActivityTitle = nil   // the badge may have changed: draw again
             button.appearsDisabled = false
             startAnimating()
             renderActivity()
@@ -117,7 +208,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
         let symbol = active > 0 ? iconChoice.activeSymbol : iconChoice.idleSymbol
         var image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Claude sessions")
-        let tint: NSColor? = anyWaiting ? .systemOrange : nil
+        let tint: NSColor? = anyWaiting ? ActivityColor.badgeColor(.waiting) : nil
         if let tint {
             // The menu bar renders template images monochrome and ignores contentTintColor,
             // so the accent needs a real (non-template) colored image.
@@ -127,17 +218,24 @@ final class StatusController: NSObject, NSMenuDelegate {
             image?.isTemplate = true
         }
         button.image = image
-        if active > 0 {
-            var attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
-            ]
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
+        ]
+        let title = NSMutableAttributedString()
+        if showBadges {
+            // plain count of working sessions, then a colored pill each for waiting and finished
+            if working > 0 { title.append(NSAttributedString(string: " \(working)", attributes: attrs)) }
+            for (count, kind) in [(waiting, BadgeKind.waiting), (finished, .finished)] where count > 0 {
+                title.append(NSAttributedString(string: " ", attributes: attrs))
+                title.append(MenuBarBadge.pill(count: count, kind: kind))
+            }
+        } else if active > 0 {
             if let tint { attrs[.foregroundColor] = tint }
-            button.attributedTitle = NSAttributedString(string: " \(active)", attributes: attrs)
-        } else {
-            button.title = ""
+            title.append(NSAttributedString(string: " \(active)", attributes: attrs))
         }
-        // dimmed when nothing is working or waiting
-        button.appearsDisabled = active == 0
+        if title.length > 0 { button.attributedTitle = title } else { button.title = "" }
+        // dimmed when nothing is working, waiting or newly finished
+        button.appearsDisabled = active == 0 && finished == 0
     }
 
     // MARK: - Menu bar activity
@@ -175,9 +273,14 @@ final class StatusController: NSObject, NSMenuDelegate {
         // Re-setting the title re-lays out the status item; the clock only changes once a second.
         guard text != lastActivityTitle else { return }
         lastActivityTitle = text
-        button.attributedTitle = NSAttributedString(string: text, attributes: [
+        let title = NSMutableAttributedString(string: text, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
         ])
+        if finishedBadge > 0 {
+            title.append(NSAttributedString(string: "  "))
+            title.append(MenuBarBadge.pill(count: finishedBadge, kind: .finished))
+        }
+        button.attributedTitle = title
     }
 
     // MARK: - Menu
@@ -239,14 +342,15 @@ final class StatusController: NSObject, NSMenuDelegate {
         let shown = defaults.bool(forKey: PrefKey.showAllSessions)
             ? sessions
             : Array(sessions.prefix(max(1, defaults.integer(forKey: PrefKey.maxSessions))))
-        let rows = shown.map { (session: $0, title: self.titleProvider?($0)) }
+        let rows = shown.map { (session: $0, title: self.titleProvider?($0), finished: self.isFinishedUnseen($0)) }
         let width = SessionRowView.preferredWidth(for: rows)
-        for (session, title) in rows {
+        for (session, title, finished) in rows {
             let item = NSMenuItem(title: session.project, action: #selector(selectRow(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = session.sessionId
-            let view = SessionRowView(session: session, title: title, surface: surface(of: session), width: width)
-            view.onClick = { [weak self] in self?.onSelectSession?(session) }
+            let view = SessionRowView(session: session, title: title, surface: surface(of: session),
+                                      finished: finished, width: width)
+            view.onClick = { [weak self] in self?.open(session) }
             item.view = view
             menu.addItem(item)
             rowItems.append((item, view))
@@ -255,6 +359,14 @@ final class StatusController: NSObject, NSMenuDelegate {
             let more = NSMenuItem(title: "+\(sessions.count - shown.count) more (change in Preferences)", action: nil, keyEquivalent: "")
             more.isEnabled = false
             menu.addItem(more)
+        }
+        let finishedCount = showBadges ? finishedUnseen.count : 0
+        if finishedCount > 0 {
+            let clear = NSMenuItem(title: "Clear finished (\(finishedCount))", action: #selector(clearFinished(_:)), keyEquivalent: "")
+            clear.target = self
+            clear.toolTip = "Stop counting these sessions as finished without opening them"
+            menu.addItem(.separator())
+            menu.addItem(clear)
         }
 
         menu.addItem(.separator())
@@ -282,7 +394,22 @@ final class StatusController: NSObject, NSMenuDelegate {
     @objc private func selectRow(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String,
               let session = sessions.first(where: { $0.sessionId == id }) else { return }
+        open(session)
+    }
+
+    /// Opening a session from its row counts as looking at it.
+    private func open(_ session: Session) {
+        if finishedUnseen.removeValue(forKey: session.sessionId) != nil {
+            updateSeenTimer()
+            updateButton()
+        }
         onSelectSession?(session)
+    }
+
+    @objc private func clearFinished(_ sender: NSMenuItem) {
+        finishedUnseen.removeAll()
+        updateSeenTimer()
+        updateButton()
     }
 
     @objc private func connectHooks(_ sender: NSMenuItem) {
