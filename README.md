@@ -1,27 +1,27 @@
 # Claude Session Monitor (macOS)
 
 A menu bar app that lists the Claude Code sessions currently running on your Mac,
-shows their state (working / waiting / idle), and notifies you when a session finishes
-or needs your input.
+shows what each one is doing, and notifies you when a session finishes or needs your input.
 
 > **Unofficial. Not affiliated with Anthropic.** This is a community tool.
 
 <p>
-  <img src="docs/menu.png" alt="The menu listing four sessions: one waiting, two working, one idle" width="304">
+  <img src="docs/demo.gif" alt="Screen recording of the menu bar: the walking robot shows Thinking, then Running command with the turn's time; the menu opens and the highlight moves over the session rows; a session asks for permission, the icon turns orange and the row moves to the top as waiting" width="800">
+</p>
+<p>
+  <img src="docs/menu.png" alt="The menu listing four sessions: api-server waiting and web-frontend running a command (both APP), infra editing and dotfiles idle (both CLI), each with its time and tag at the right edge" width="386">
 </p>
 <p>
   <img src="docs/notification.png" alt="Notification: build: finished in 6m 13s" width="343">
 </p>
 
-<sub>Screenshots show fake sessions from `scripts/csm-simulate.sh demo`.</sub>
-
 ## Requirements
 
-- macOS 13 or later, Apple Silicon or Intel. It has only been tried on **macOS 27 on Apple
-  Silicon**; Intel Macs and macOS versions before 27 have not been tried.
+- macOS 13 or later, Apple Silicon or Intel.
 - Claude Code (the CLI, or the Code tab of the Claude desktop app).
 
-Nothing else: the app is its own Claude Code hook handler, so no `jq`, Node or scripts.
+So far the app has only been tried on macOS 27 on Apple Silicon. Intel Macs and older
+macOS versions are untested.
 
 ## Install
 
@@ -112,11 +112,12 @@ This removes only what `install.sh` and the app added:
     Equalizer, Spinner, Pulse or Sparkle; **Animation color** paints it (menu bar
     black/white by default, the accent color, Claude orange, a system color or a custom one).
 - **Menu:** lists live sessions, waiting first, then working, then idle. Each row shows:
-  - the project folder name,
-  - the state and time spent in it (ticks every second while the menu is open),
-  - a dim subtitle with the last prompt, or the permission message while waiting,
-  - an **APP** or **CLI** tag: the Claude desktop app, or a terminal/editor (VS Code and
-    other editors count as CLI).
+  - first line: the project folder name (and, for the desktop app, the session title), then
+    the time in the current state (ticks every second while the menu is open) and an **APP**
+    or **CLI** tag at the right edge: the Claude desktop app, or a terminal/editor (VS Code
+    and other editors count as CLI),
+  - second line: what it is doing (`waiting`, `running command`, `editing`, `idle`…), then
+    the last prompt, or the permission message while waiting.
 - **Clicking a row** (or a notification) opens that session:
   - **Sessions in the Claude desktop app (Code tab):** opens that exact session through the
     app's `claude://code/continue?session=local_…` link. The row also shows the desktop
@@ -145,6 +146,11 @@ Clicking a notification opens that session, the same way as clicking its row.
 | `showAllSessions` | true | Show every session in the menu. Turn off to use `maxSessions`. |
 | `maxSessions` | 10 | When `showAllSessions` is off, show at most this many sessions (1–999). Waiting and working sessions come first, then the most recently active idle ones; the rest are summarised as "+N more". The badge still counts every active session. |
 | `menuBarIcon` | `code` | Menu bar icon: `code`, `sparkle`, `sparkles`, `textBubble`, `bubbles`, `brain`, `stack`, `wand`, `terminal` |
+| `showActivity` | true | Show the animation and what the session is doing in the menu bar while a session works |
+| `showActivityTime` | true | Show how long the turn has run after the activity label |
+| `activityAnimation` | `robot` | Menu bar animation: `robot`, `mascot`, `dots`, `bars`, `spinner`, `pulse`, `sparkle` |
+| `activityColor` | `system` | Animation color: `system` (menu bar black/white), `accent`, `claude`, `orange`, `red`, `pink`, `purple`, `blue`, `teal`, `green`, `yellow`, `custom` |
+| `activityCustomColor` | `#D97757` | The color used when `activityColor` is `custom`, as `#RRGGBB` |
 
 You can also set these from the command line, e.g.:
 
@@ -204,11 +210,15 @@ right away.
   "turn_started_at": "2026-12-02T09:55:10Z",
   "last_prompt": "Fix the flaky checkout e2e test",
   "message": "",
-  "term_program": "iTerm.app"
+  "tool": "Bash",
+  "term_program": "iTerm.app",
+  "entrypoint": "cli"
 }
 ```
 
-`state` is one of `idle`, `working` or `waiting`. All timestamps are ISO-8601 UTC.
+`state` is one of `idle`, `working` or `waiting`. `tool` is the Claude Code tool name while
+one runs, otherwise empty. `entrypoint` is empty when Claude Code doesn't set
+`CLAUDE_CODE_ENTRYPOINT`. All timestamps are ISO-8601 UTC.
 
 ## Privacy
 
@@ -226,7 +236,9 @@ right away.
   its process is gone.
 - **Logs:** the app logs project folder names and notification titles (not prompts) to the
   macOS unified log. When started by the login item, the same lines go to
-  `~/.cache/claude-session-monitor/app.log`. The hook only logs when you set `CSM_DEBUG=1`.
+  `~/.cache/claude-session-monitor/app.log`. The hook logs only when `CSM_DEBUG` is set or
+  `~/.cache/claude-session-monitor/csm-hook.log` exists (see [Debugging](#debugging)); it
+  logs event names and session ids, not prompts.
 - **Reads:** to open Claude desktop sessions, the app reads (never writes) the desktop app's
   session index in `~/Library/Application Support/Claude/claude-code-sessions/`.
 - **Removal:** `uninstall.sh` deletes `~/.cache/claude-session-monitor/`, including all
@@ -252,7 +264,8 @@ right away.
 
 ## Testing without Claude Code
 
-`scripts/csm-simulate.sh` writes fake records. They use the pid of your shell, so they stay
+`scripts/csm-simulate.sh` writes fake records. It needs [`jq`](https://jqlang.org/)
+(`brew install jq`). The records use the pid of your shell, so they stay
 "live" while that terminal is open:
 
 ```bash
