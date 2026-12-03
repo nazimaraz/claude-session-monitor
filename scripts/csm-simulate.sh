@@ -8,6 +8,7 @@
 #
 #   csm-simulate.sh demo                         # 4 sessions in mixed states
 #   csm-simulate.sh add <name> <state> [prompt] [seconds-ago]
+#                                                # env SIM_TOOL=Bash, SIM_ENTRYPOINT=cli|claude-desktop
 #   csm-simulate.sh set <name> <state>           # transition -> triggers notifications
 #   csm-simulate.sh finish <name> [seconds]      # working for N s (default 372) -> idle
 #   csm-simulate.sh dead <name>                  # record with a dead pid (tests pruning)
@@ -36,8 +37,9 @@ check_state() {
   case "$1" in working | waiting | idle) ;; *) echo "state must be working|waiting|idle" >&2; exit 1 ;; esac
 }
 
-add() { # name state [prompt] [ago] [pid]
+add() { # name state [prompt] [ago] [pid] [tool] [entrypoint]
   local name=$1 state=$2 prompt=${3:-"Refactor the auth middleware and add tests"} ago=${4:-0} pid=${5:-$PID}
+  local tool=${6:-${SIM_TOOL:-}} ep=${7:-${SIM_ENTRYPOINT:-cli}}
   check_state "$state"
   local id="sim-$name" since turn=null msg=""
   since=$(iso "$ago")
@@ -45,9 +47,11 @@ add() { # name state [prompt] [ago] [pid]
   [ "$state" = waiting ] && msg="Claude needs your permission to use Bash"
   write "$id" "$(jq -n --arg id "$id" --arg cwd "$HOME/Projects/$name" --argjson pid "$pid" \
     --arg started "$(iso $((ago + 600)))" --arg st "$state" --arg since "$since" \
-    --argjson turn "$turn" --arg p "$prompt" --arg msg "$msg" \
+    --argjson turn "$turn" --arg p "$prompt" --arg msg "$msg" --arg tool "$tool" --arg ep "$ep" \
     '{session_id:$id, cwd:$cwd, pid:$pid, started_at:$started, state:$st, state_since:$since,
-      turn_started_at:$turn, last_prompt:$p, message:$msg, term_program:"Apple_Terminal"}')"
+      turn_started_at:$turn, last_prompt:$p, message:$msg,
+      tool:(if $st == "working" then $tool else "" end), entrypoint:$ep,
+      term_program:(if $ep == "claude-desktop" then "" else "Apple_Terminal" end)}')"
   echo "added $id ($state)"
 }
 
@@ -69,10 +73,10 @@ cmd=${1:-help}
 shift || true
 case "$cmd" in
   demo)
-    add api-server waiting "Run the migration against the staging database" 45
-    add web-frontend working "Fix the flaky checkout e2e test in Safari" 130
-    add infra working "Bump terraform providers and plan" 8
-    add dotfiles idle "Add a zsh alias for git worktrees" 900
+    add api-server waiting "Run the migration against the staging database" 45 "$PID" Bash claude-desktop
+    add web-frontend working "Fix the flaky checkout e2e test in Safari" 1123 "$PID" Bash claude-desktop
+    add infra working "Bump terraform providers and plan" 157 "$PID" Edit cli
+    add dotfiles idle "Add a zsh alias for git worktrees" 900 "$PID" "" cli
     ;;
   add) add "$@" ;;
   set) set_state "$@" ;;

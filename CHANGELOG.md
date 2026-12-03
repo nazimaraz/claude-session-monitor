@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New README media: a screen recording of the menu bar and menu at work (`docs/demo.gif`)
+  and a screenshot of the new menu rows.
+- `scripts/csm-simulate.sh` sets a tool and an APP/CLI source for its demo sessions.
+
 ## 1.2.0 — 2026-12-02
 
 ### Added
