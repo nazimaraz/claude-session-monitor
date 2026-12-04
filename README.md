@@ -6,7 +6,7 @@ shows what each one is doing, and notifies you when a session finishes or needs 
 > **Unofficial. Not affiliated with Anthropic.** This is a community tool.
 
 <p>
-  <img src="docs/demo.gif" alt="Screen recording of the menu bar: the walking robot shows Thinking, then Running command with the turn's time; the menu opens and the highlight moves over the session rows; a session asks for permission, the icon turns orange and the row moves to the top as waiting" width="800">
+  <img src="docs/demo.gif" alt="Screen recording of the menu bar: the walking robot shows Thinking, then Running command with the turn's time; a session finishes and a blue count appears; the menu opens with the highlight moving over the rows, the finished one shown in blue; a session asks for permission, the icon turns orange with an orange count and the row moves to the top; Clear finished removes the blue count" width="800">
 </p>
 <p>
   <img src="docs/menu.png" alt="The menu listing four sessions: api-server waiting and web-frontend running a command (both APP), infra editing and dotfiles idle (both CLI), each with its time and tag at the right edge" width="386">
