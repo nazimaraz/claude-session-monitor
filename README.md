@@ -9,7 +9,7 @@ shows what each one is doing, and notifies you when a session finishes or needs 
   <img src="docs/demo.gif" alt="Screen recording of the menu bar: the walking robot shows Thinking, then Running command with the turn's time; a session finishes and a blue count appears; the menu opens with the highlight moving over the rows, the finished one shown in blue; a session asks for permission, the icon turns orange with an orange count and the row moves to the top; Clear finished removes the blue count" width="800">
 </p>
 <p>
-  <img src="docs/menu.png" alt="The menu listing four sessions: api-server waiting and web-frontend running a command (both APP), infra editing and dotfiles idle (both CLI), each with its time and tag at the right edge" width="386">
+  <img src="docs/menu.png" alt="The menu listing five sessions: api-server waiting and web-frontend running a command (both APP), infra editing, build finished in blue and dotfiles idle (all CLI), each with its time and tag at the right edge, then Clear finished (1)" width="386">
 </p>
 <p>
   <img src="docs/notification.png" alt="Notification: build: finished in 6m 13s" width="343">
@@ -37,8 +37,8 @@ macOS versions are untested.
    Monitor at login** checked to have it start with your Mac.
 
 Started from the disk image or from Downloads before moving it, the app offers to move
-itself to Applications first: Claude Code runs it for every session, so it needs a
-permanent place.
+itself to Applications first (`/Applications`, or `~/Applications` if that isn't writable):
+Claude Code runs it for every session, so it needs a permanent place.
 
 ### Build from source
 
@@ -53,8 +53,8 @@ This does three things:
 1. Builds the app with `swiftc` (signed ad hoc on your machine, so macOS doesn't block it)
    and installs it to `~/Applications/Claude Session Monitor.app`.
 2. Connects it to Claude Code: adds the hook entries to `~/.claude/settings.json` (or
-   `$CLAUDE_CONFIG_DIR/settings.json`). Each entry runs the app itself
-   (`"…/ClaudeSessionMonitor" --hook`).
+   `$CLAUDE_CONFIG_DIR/settings.json`), one per event in the [hook table](#how-it-works).
+   Each entry runs the app itself (`"…/ClaudeSessionMonitor" --hook`, 5 s timeout).
    - It backs up the file first (`settings.json.csm-backup-<timestamp>`).
    - It never touches your other settings or hooks.
    - It is idempotent: running it twice adds nothing.
@@ -63,14 +63,18 @@ This does three things:
 
 Options:
 
-- `--no-login-item`: install without the LaunchAgent.
+- `--no-login-item`: install without the LaunchAgent (the app is started once instead).
+
+The app can do step 2 by itself from the command line:
+`ClaudeSessionMonitor --install-hooks` / `--uninstall-hooks`.
 
 ### Connecting from the app
 
 If the app starts without its hooks in place, it asks **Connect to Claude Code?** first, and
 the menu shows **Connect to Claude Code…** until it is connected. **Preferences › Claude
 Code** shows the state, has **Connect** / **Disconnect**, and **Open at login**. If the app
-moves, it updates the hook entries to its new location at its next launch.
+moves, it updates the hook entries to its new location at its next launch. After **Not Now**
+or **Disconnect** it no longer asks at launch; the menu item and Preferences still connect it.
 
 Delete the app only after **Disconnect** (or `./uninstall.sh`); otherwise Claude Code keeps
 calling a hook that no longer exists.
@@ -97,8 +101,10 @@ This removes only what `install.sh` and the app added:
 
 - Our hook handlers in `settings.json` (it backs the file up first; other hooks stay).
 - The hook script of earlier versions, if still there.
-- The app and the LaunchAgent.
+- The app, from `~/Applications` and `/Applications`, with its LaunchAgent or login item.
 - The session cache and the app's preferences.
+
+The `settings.json.csm-backup-*` backups are kept.
 
 ## Usage
 
@@ -114,9 +120,12 @@ This removes only what `install.sh` and the app added:
 
   Both colors can be changed in Preferences, and **Show counts in the menu bar** turns the
   colored counts off (the number then counts working and waiting sessions). The icon is
-  dimmed when nothing is running or newly finished.
+  dimmed when nothing is running or newly finished. **Menu bar icon** in Preferences picks
+  the symbol.
   - While a session works, a small walking robot replaces the icon, followed by what the
-    session is doing and how long the turn has run (`Running command  18m 43s`). Turn this
+    session is doing and how long the turn has run (`Running command  18m 43s`), `+N` for
+    the other working sessions, and the blue finished count. The most recently started turn
+    is shown. While any session is waiting, the orange icon comes back instead. Turn this
     off with **Show activity in the menu bar** in Preferences, or hide only the time with
     **Show how long the turn has run**. **Animation** picks the style: Robot, Claude mascot, Bouncing dots,
     Equalizer, Spinner, Pulse or Sparkle; **Animation color** paints it (menu bar
@@ -142,10 +151,15 @@ This removes only what `install.sh` and the app added:
 
 ### Notifications
 
-- `<project>: finished in 6m 12s` when a session goes working → idle.
-- `<project>: needs your input` when a session goes to waiting.
+- `<project>: finished in 6m 12s` when a session goes working → idle, if the turn took at
+  least `minWorkingSeconds`. The body is the last prompt.
+- `<project>: needs your input` when a session goes to waiting. The body is the permission
+  message.
 
-Clicking a notification opens that session, the same way as clicking its row.
+Neither is sent while the session's terminal (or the Claude app) is the frontmost app,
+unless `notifyOnlyWhenUnfocused` is off. A newer notification for a session replaces the
+older one. Clicking a notification opens that session, the same way as clicking its row.
+**Send test notification** in Preferences shows a sample.
 
 ### Preferences
 
@@ -166,6 +180,7 @@ Clicking a notification opens that session, the same way as clicking its row.
 | `showBadges` | true | Show colored counts in the menu bar for waiting sessions and for sessions that finished since you last looked |
 | `waitingBadgeColor` | `orange` | Color of the waiting count, the icon while a session waits, and waiting rows: `accent`, `claude`, `orange`, `red`, `pink`, `purple`, `blue`, `teal`, `green`, `yellow` |
 | `finishedBadgeColor` | `blue` | Color of the finished count and of finished rows; same values as `waitingBadgeColor` |
+| `hooksDeclined` | false | Set by **Not Now** or **Disconnect**: don't ask to connect at launch. **Connect** clears it. |
 
 You can also set these from the command line, e.g.:
 
@@ -186,8 +201,8 @@ Claude Code ──hook (stdin JSON)──▶ ClaudeSessionMonitor --hook ──a
 |---|---|
 | every event | `entrypoint` from `CLAUDE_CODE_ENTRYPOINT` (`cli`, `claude-desktop`, `vscode`…), when Claude Code sets it |
 | `SessionStart` | create the record (`state: idle`), or refresh `pid`/`cwd` on resume/compact |
-| `UserPromptSubmit` | `state: working`, `last_prompt` (80 chars), `turn_started_at` |
-| `Stop` | `state: idle` |
+| `UserPromptSubmit` | `state: working`, `last_prompt` (80 chars), `turn_started_at`; clears `message` and `tool` |
+| `Stop` | `state: idle`; clears `tool` |
 | `Notification` | `state: waiting` and `message`. Ignores `idle_prompt`, the ~60 s "waiting for your input" nudge, so idle sessions don't all turn "waiting". |
 | `PreToolUse` | `tool`: the tool about to run (shown as "Running command", "Editing"…). Also `waiting → working`, and creates a `working` record if there is none. An idle session stays idle. |
 | `PostToolUse` | clears `tool`. Also `waiting → working`: a tool ran, so the permission prompt was answered. If there is no record yet, it creates one as `working`. |
@@ -206,11 +221,11 @@ right away.
 
 | | |
 |---|---|
-| App | `~/Applications/Claude Session Monitor.app`, bundle id `local.claude-session-monitor.menubar` |
+| App | `/Applications/Claude Session Monitor.app` (download) or `~/Applications/…` (`install.sh`), bundle id `local.claude-session-monitor.menubar` |
 | Watching | kqueue (`DispatchSource` vnode) on the sessions directory |
 | Settings | UserDefaults domain `local.claude-session-monitor.menubar` |
 | Notifications | `UNUserNotificationCenter` (falls back to `osascript`) |
-| Autostart | LaunchAgent `~/Library/LaunchAgents/local.claude-session-monitor.menubar.plist` |
+| Autostart | Login item (`SMAppService`, from the app) or LaunchAgent `~/Library/LaunchAgents/local.claude-session-monitor.menubar.plist` (`install.sh`) |
 
 ### Record schema
 
@@ -233,7 +248,8 @@ right away.
 
 `state` is one of `idle`, `working` or `waiting`. `tool` is the Claude Code tool name while
 one runs, otherwise empty. `entrypoint` is empty when Claude Code doesn't set
-`CLAUDE_CODE_ENTRYPOINT`. All timestamps are ISO-8601 UTC.
+`CLAUDE_CODE_ENTRYPOINT`. `turn_started_at` is `null` until the first prompt. All timestamps
+are ISO-8601 UTC. The hook keeps fields it doesn't know.
 
 ## Privacy
 
@@ -244,8 +260,9 @@ one runs, otherwise empty. `entrypoint` is empty when Claude Code doesn't set
   It holds:
   - the first 80 characters of your latest prompt,
   - the session's working directory and the Claude process id,
-  - the session id, state and timestamps, the terminal program name, and the text of the
-    last Claude Code notification (for example a permission request).
+  - the session id, state and timestamps, the running tool's name, the terminal program
+    name, where the session runs (`entrypoint`), and the text of the last Claude Code
+    notification (for example a permission request).
 
   The files are not encrypted. Records are deleted when a session ends, or within 30 s once
   its process is gone.
@@ -289,6 +306,7 @@ one runs, otherwise empty. `entrypoint` is empty when Claude Code doesn't set
 
 ```bash
 scripts/csm-simulate.sh demo                # 4 sessions in mixed states
+scripts/csm-simulate.sh add web working "Fix the build" 90   # name state [prompt] [seconds-ago]
 scripts/csm-simulate.sh set dotfiles waiting  # → "dotfiles: needs your input"
 scripts/csm-simulate.sh finish build 372    # → "build: finished in 6m 12s"
 scripts/csm-simulate.sh dead ghost          # dead pid: hidden now, deleted within 30 s
@@ -296,9 +314,13 @@ scripts/csm-simulate.sh list
 scripts/csm-simulate.sh clear
 ```
 
+Fake sessions get the id `sim-<name>`. For `add`, `SIM_TOOL=Bash` sets the running tool and
+`SIM_ENTRYPOINT=claude-desktop` makes it an APP session (default `cli`).
+
 To test against a scratch directory instead of the real one:
 
 ```bash
+app/build.sh
 pkill -x ClaudeSessionMonitor
 open --env CSM_DATA_DIR=/tmp/csm-test --env CSM_DEBUG=1 --stderr /tmp/csm.log "app/build/Claude Session Monitor.app"
 CSM_DATA_DIR=/tmp/csm-test scripts/csm-simulate.sh demo
@@ -333,10 +355,10 @@ printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"t1","cwd":"/tmp
   tail -f ~/.cache/claude-session-monitor/csm-hook.log
   ```
 
-- Rebuild after editing the Swift sources:
+- Rebuild and reinstall after editing the Swift sources (`install.sh` runs `app/build.sh`):
 
   ```bash
-  app/build.sh && ./install.sh
+  ./install.sh
   ```
 
 ## Releasing
@@ -346,7 +368,7 @@ printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"t1","cwd":"/tmp
 3. Commit, then tag and push:
 
    ```bash
-   git tag v1.2.0 && git push origin v1.2.0
+   git tag v1.3.0 && git push origin v1.3.0   # your new version
    ```
 
 The **Release** workflow checks that the tag matches the version, builds a universal
@@ -364,6 +386,11 @@ confirm the first launch (see [Install](#download)).
 ## Layout
 
 ```
+.github/workflows/
+  ci.yml                   build, hook and installer smoke tests, shellcheck
+  release.yml              v* tag → universal build → GitHub Release
+docs/                      README screenshots and demo GIF
+CHANGELOG.md
 scripts/csm-simulate.sh    fake session records for UI testing
 scripts/package.sh         universal build → dist/*.dmg, *.zip, SHA256SUMS (Release workflow)
 install.sh / uninstall.sh

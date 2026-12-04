@@ -2,7 +2,7 @@
 import AppKit
 import UserNotifications
 
-/// Posts user notifications; clicking one focuses that session's terminal.
+/// Posts user notifications; clicking one opens that session (desktop app or its terminal).
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onClick: ((_ sessionId: String?, _ pid: pid_t?) -> Void)?
     private var center: UNUserNotificationCenter { UNUserNotificationCenter.current() }

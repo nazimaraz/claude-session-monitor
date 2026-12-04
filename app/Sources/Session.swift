@@ -15,7 +15,7 @@ enum SessionState: String, Codable {
 }
 
 /// One record in ~/.cache/claude-session-monitor/sessions/<session_id>.json,
-/// written by csm-hook.sh.
+/// written by the hook (`ClaudeSessionMonitor --hook`, HookHandler.swift).
 struct Session: Codable, Equatable {
     let sessionId: String
     var cwd: String
