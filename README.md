@@ -368,7 +368,7 @@ printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"t1","cwd":"/tmp
 3. Commit, then tag and push:
 
    ```bash
-   git tag v1.3.0 && git push origin v1.3.0   # your new version
+   git tag v1.4.0 && git push origin v1.4.0   # your new version
    ```
 
 The **Release** workflow checks that the tag matches the version, builds a universal
