@@ -104,7 +104,9 @@ struct Session: Codable, Equatable {
     /// The prompt without markup the desktop app wraps around pasted text and attachments
     /// (`<pasted_content id="…">`, `</pasted_content>`, …), with whitespace collapsed.
     static func readable(_ prompt: String) -> String {
-        prompt
+        // records written before the hook skipped injected prompts
+        if HookHandler.isInjected(prompt) { return "" }
+        return prompt
             // only snake_case tags, so a prompt that mentions <div> keeps it; a tag cut off by the
             // hook's 80-character limit is removed too
             .replacingOccurrences(of: #"</?[a-z]+_[a-z_]+(\s[^>]*)?(>|$)"#, with: " ", options: .regularExpression)

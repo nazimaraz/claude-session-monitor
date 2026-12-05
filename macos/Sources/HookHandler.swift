@@ -59,7 +59,10 @@ enum HookHandler {
             r["state"] = "working"
             r["state_since"] = now
             r["turn_started_at"] = now
-            r["last_prompt"] = shortPrompt(p["prompt"] as? String ?? "")
+            // Claude Code also submits messages of its own as prompts, e.g. a background task's
+            // `<task-notification>…`: keep the user's last prompt instead of showing that markup.
+            let prompt = p["prompt"] as? String ?? ""
+            if !isInjected(prompt) { r["last_prompt"] = shortPrompt(prompt) }
             r["message"] = ""
             r["tool"] = ""
         case "Stop":
@@ -133,6 +136,12 @@ enum HookHandler {
 
     private static func oneLine(_ s: String) -> String {
         s.replacingOccurrences(of: #"[\n\r\x{1f}]"#, with: " ", options: .regularExpression)
+    }
+
+    /// A prompt Claude Code wrote itself rather than the user: it opens with a kebab-case tag
+    /// such as `<task-notification>`. (The desktop app's own wrappers are snake_case.)
+    static func isInjected(_ prompt: String) -> Bool {
+        prompt.range(of: #"^\s*<[a-z]+(-[a-z]+)+[\s>]"#, options: .regularExpression) != nil
     }
 
     /// Whitespace collapsed, at most 80 characters.
