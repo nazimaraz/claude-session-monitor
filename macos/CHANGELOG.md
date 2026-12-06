@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.3.1 — 2026-12-06
 
 ### Fixed
 
+- A finished background task no longer shows as the last prompt. Claude Code submits its
+  `<task-notification>` as a prompt, which turned the "finished in …" notification and the
+  menu subtitle into that markup; the hook now keeps the last prompt you wrote.
 - An `auth_success` notification (Claude Code reporting a login) no longer marks the session
   as waiting.
 
