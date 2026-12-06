@@ -32,7 +32,7 @@ and both implementations in the same change.
 |---|---|
 | every event | `entrypoint` from `CLAUDE_CODE_ENTRYPOINT` (`cli`, `claude-desktop`, `vscode`…), when set |
 | `SessionStart` | new record: `state: idle`. Existing record (resume / compact / clear): refresh `pid` and `cwd`, keep the state |
-| `UserPromptSubmit` | `state: working`, `last_prompt` (whitespace collapsed, 80 chars), `turn_started_at`; clears `message` and `tool` |
+| `UserPromptSubmit` | `state: working`, `last_prompt` (whitespace collapsed, 80 chars), `turn_started_at`; clears `message` and `tool`. A prompt Claude Code submits itself (it opens with a kebab-case tag such as `<task-notification>`) leaves `last_prompt` unchanged |
 | `Notification` | `state: waiting` and `message`; ignores `idle_prompt`, `auth_success` and an untyped "waiting for your input" |
 | `PreToolUse` | `tool` = `tool_name` while working; `waiting → working`; creates a `working` record if there is none; idle stays idle |
 | `PostToolUse` | clears `tool`; `waiting → working`; creates a `working` record if there is none |

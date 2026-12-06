@@ -58,6 +58,10 @@ export function subtitle(session) {
  * 80-character limit is removed too.
  */
 export function readable(prompt) {
+    // records written before the hook skipped prompts Claude Code submits itself,
+    // such as a background task's `<task-notification>…`
+    if (/^\s*<[a-z]+(-[a-z]+)+[\s>]/.test(prompt ?? ''))
+        return '';
     return (prompt ?? '')
         .replace(/<\/?[a-z]+_[a-z_]+(\s[^>]*)?(>|$)/g, ' ')
         .replace(/\s+/g, ' ')

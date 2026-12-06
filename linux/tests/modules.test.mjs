@@ -10,7 +10,7 @@ eq(subtitle({state: 'waiting', message: 'm', last_prompt: 'p'}), 'm');
 eq(subtitle({state: 'idle', last_prompt: '<pasted_content>x</pasted_content>'}), 'x');
 eq(formatDuration(5), '5s'); eq(formatDuration(372), '6m 12s'); eq(formatDuration(3900), '1h 05m');
 eq(readable('<pasted_content id="1">hello</pasted_content>  world'), 'hello world', 'readable');
-eq(readable('keep <div> tag'), 'keep <div> tag'); eq(readable('cut <pasted_con'), 'cut');
+eq(readable('keep <div> tag'), 'keep <div> tag'); eq(readable('<task-notification> <task-id>b9</task-id>'), ''); eq(readable('cut <pasted_con'), 'cut');
 eq(projectName({cwd: '/a/b/'}), 'b'); eq(projectName({cwd: ''}), '(unknown)');
 eq(truncate('abcdef', 4), 'abc…');
 const S = (id, state, since) => ({session_id: id, cwd: '/' + id, state, state_since: since});

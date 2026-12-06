@@ -107,7 +107,11 @@ main() {
               .
           elif $in.hook_event_name == "UserPromptSubmit" then
               .state = "working" | .state_since = $now | .turn_started_at = $now
-              | .last_prompt = (($in.prompt // "") | oneline | trunc(80))
+              # Claude Code also submits messages of its own as prompts, e.g. the
+              # <task-notification> of a finished background task (a kebab-case tag; the
+              # wrappers of the desktop app are snake_case): keep the last real prompt.
+              | (($in.prompt // "") | test("^\\s*<[a-z]+(-[a-z]+)+[\\s>]")) as $injected
+              | (if $injected then . else .last_prompt = (($in.prompt // "") | oneline | trunc(80)) end)
               | .message = "" | .tool = ""
           elif $in.hook_event_name == "Stop" then
               setstate("idle"; $now) | .message = "" | .tool = ""
