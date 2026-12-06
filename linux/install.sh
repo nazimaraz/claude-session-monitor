@@ -74,7 +74,11 @@ install_hooks() {
     local tmp
     tmp=$(mktemp "$CLAUDE_DIR/.settings.json.XXXXXX")
     printf '%s\n' "$merged" >"$tmp"
-    [[ -f $SETTINGS ]] && chmod --reference="$SETTINGS" "$tmp" || chmod 600 "$tmp"
+    if [[ -f $SETTINGS ]]; then
+        chmod --reference="$SETTINGS" "$tmp"
+    else
+        chmod 600 "$tmp"
+    fi
     mv -f "$tmp" "$SETTINGS"
     say "Merged hooks (${EVENTS[*]}) into $SETTINGS"
     say "Restart running Claude Code sessions (or open /hooks) for them to pick up the hooks."

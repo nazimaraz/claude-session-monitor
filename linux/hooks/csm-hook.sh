@@ -28,7 +28,8 @@ fi
 find_claude_pid() {
     local pid=$PPID name ppid key val fallback="" i
     for ((i = 0; i < 20; i++)); do
-        [[ $pid =~ ^[0-9]+$ ]] && ((pid > 1)) || break
+        [[ $pid =~ ^[0-9]+$ ]] || break
+        ((pid > 1)) || break
         read -r name <"/proc/$pid/comm" || break
         if [[ $name == claude ]]; then
             echo "$pid"; return
