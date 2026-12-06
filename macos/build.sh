@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build "Claude Session Monitor.app" into app/build/ with swiftc (no Xcode project).
+# Build "Claude Session Monitor.app" into macos/build/ with swiftc (no Xcode project).
 # Unofficial. Not affiliated with Anthropic.
 #
 # CSM_ARCHS="arm64 x86_64" builds a universal app (scripts/package.sh does); the default is

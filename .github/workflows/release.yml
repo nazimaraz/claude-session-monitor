@@ -1,7 +1,8 @@
 name: Release
 
-# Push a tag like v1.2.0 (matching CFBundleShortVersionString in app/Info.plist) to build the
-# universal app and publish it as a GitHub Release with the CHANGELOG section as notes.
+# macOS release. Push a tag like v1.2.0 (matching CFBundleShortVersionString in
+# macos/Info.plist) to build the universal app and publish it as a GitHub Release with the
+# macos/CHANGELOG.md section as notes. (Linux releases, when added, use linux-v* tags.)
 # Run it by hand (Actions › Release › Run workflow) to only build the packages, kept as a
 # workflow artifact.
 on:
@@ -21,14 +22,14 @@ jobs:
       - name: Tag matches the app version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          version="$(plutil -extract CFBundleShortVersionString raw app/Info.plist)"
+          version="$(plutil -extract CFBundleShortVersionString raw macos/Info.plist)"
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match app/Info.plist version $version"
+            echo "::error::tag $GITHUB_REF_NAME does not match macos/Info.plist version $version"
             exit 1
           fi
 
       - name: Build and package
-        run: scripts/package.sh
+        run: macos/scripts/package.sh
 
       - name: Check the packages
         run: |
@@ -59,8 +60,8 @@ jobs:
             $0 ~ "^## " v "( |$)" { found = 1; next }
             found && /^## / { exit }
             found { print }
-          ' CHANGELOG.md >notes.md
-          [ -s notes.md ] || { echo "::error::no '## $version' section in CHANGELOG.md"; exit 1; }
+          ' macos/CHANGELOG.md >notes.md
+          [ -s notes.md ] || { echo "::error::no '## $version' section in macos/CHANGELOG.md"; exit 1; }
           cat >>notes.md <<'NOTES'
 
           ---

@@ -1,0 +1,96 @@
+/* Claude Session Monitor. Colors that follow Preferences are set inline from extension.js. */
+
+/* --- top bar --- */
+
+.csm-panel-box {
+  spacing: 4px;
+}
+
+.csm-activity,
+.csm-count {
+  font-feature-settings: "tnum";
+}
+
+.csm-count {
+  font-weight: 600;
+}
+
+.csm-pill {
+  font-size: 0.75em;
+  font-weight: bold;
+  font-feature-settings: "tnum";
+  min-width: 1.25em;
+  padding: 0 0.4em;
+  border-radius: 1em;
+  text-align: center;
+}
+
+/* --- menu --- */
+
+.csm-header {
+  font-size: 0.85em;
+  font-weight: 600;
+  color: #77767b;
+}
+
+.csm-empty {
+  color: #9a9996;
+}
+
+.csm-session-box {
+  min-width: 320px;
+  max-width: 620px;
+  spacing: 1px;
+}
+
+.csm-session-header {
+  spacing: 8px;
+}
+
+.csm-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+}
+
+.csm-title {
+  color: #9a9996;
+}
+
+.csm-elapsed {
+  font-size: 0.85em;
+  font-feature-settings: "tnum";
+  min-width: 4.4em;
+  margin-left: 16px;
+  text-align: right;
+  color: #9a9996;
+}
+
+.csm-tag-slot {
+  min-width: 2.6em;
+}
+
+.csm-tag {
+  font-family: monospace;
+  font-size: 0.65em;
+  font-weight: bold;
+  color: #9a9996;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background-color: rgba(154, 153, 150, 0.18);
+}
+
+.csm-detail {
+  padding-left: 16px;
+}
+
+.csm-state {
+  font-size: 0.85em;
+  font-weight: 600;
+  color: #9a9996;
+}
+
+.csm-prompt {
+  font-size: 0.85em;
+  color: #9a9996;
+}

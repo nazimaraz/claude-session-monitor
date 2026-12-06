@@ -1,0 +1,8 @@
+{
+  "uuid": "claude-session-monitor@local",
+  "name": "Claude Session Monitor",
+  "description": "Shows your running Claude Code sessions in the top panel (working / waiting / idle) and notifies you when a session finishes or needs your input. Unofficial. Not affiliated with Anthropic.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "settings-schema": "org.gnome.shell.extensions.claude-session-monitor",
+  "version": 1
+}

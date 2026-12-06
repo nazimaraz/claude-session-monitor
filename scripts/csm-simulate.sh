@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# csm-simulate.sh — write fake session records so the menu bar UI can be tested
-# without running Claude Code. Unofficial. Not affiliated with Anthropic.
+# csm-simulate.sh — write fake session records so the macOS menu bar app or the Linux
+# GNOME Shell extension can be tested without running Claude Code (both read the same
+# records, see shared/PROTOCOL.md). Unofficial. Not affiliated with Anthropic.
 #
 # Fake sessions use ids "sim-<name>" and, by default, the pid of the shell you
 # run this from, so they stay "live" while that terminal is open (and clicking a
@@ -10,21 +11,31 @@
 #   csm-simulate.sh add <name> <state> [prompt] [seconds-ago]
 #                                                # env SIM_TOOL=Bash, SIM_ENTRYPOINT=cli|claude-desktop
 #   csm-simulate.sh set <name> <state>           # transition -> triggers notifications
+#   csm-simulate.sh tool <name> <tool>           # a working session runs a tool ("" = thinking)
 #   csm-simulate.sh finish <name> [seconds]      # working for N s (default 372) -> idle
 #   csm-simulate.sh dead <name>                  # record with a dead pid (tests pruning)
 #   csm-simulate.sh list
 #   csm-simulate.sh clear                        # remove all sim-* records
 #
-# Env: CSM_DATA_DIR (default ~/.cache/claude-session-monitor/sessions), CSM_SIM_PID.
+# Env: CSM_DATA_DIR (default ${XDG_CACHE_HOME:-~/.cache}/claude-session-monitor/sessions),
+#      CSM_SIM_PID.
 set -euo pipefail
 
-DATA_DIR="${CSM_DATA_DIR:-$HOME/.cache/claude-session-monitor/sessions}"
+if [ "$(uname -s)" = Darwin ]; then
+  DATA_DIR="${CSM_DATA_DIR:-$HOME/.cache/claude-session-monitor/sessions}"
+  TERM_NAME=Apple_Terminal
+else
+  DATA_DIR="${CSM_DATA_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-session-monitor/sessions}"
+  TERM_NAME=""
+fi
 PID="${CSM_SIM_PID:-$PPID}"
 mkdir -p "$DATA_DIR"
 command -v jq >/dev/null || { echo "csm-simulate: jq is required" >&2; exit 1; }
 
-iso() { # seconds ago -> ISO-8601 UTC (BSD date)
-  date -u -v-"${1:-0}"S +%Y-%m-%dT%H:%M:%SZ
+iso() { # seconds ago -> ISO-8601 UTC (BSD or GNU date)
+  local t
+  t=$(( $(date +%s) - ${1:-0} ))
+  date -u -r "$t" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ
 }
 
 write() { # $1 = id, $2 = json
@@ -51,7 +62,7 @@ add() { # name state [prompt] [ago] [pid] [tool] [entrypoint]
     '{session_id:$id, cwd:$cwd, pid:$pid, started_at:$started, state:$st, state_since:$since,
       turn_started_at:$turn, last_prompt:$p, message:$msg,
       tool:(if $st == "working" then $tool else "" end), entrypoint:$ep,
-      term_program:(if $ep == "claude-desktop" then "" else "Apple_Terminal" end)}')"
+      term_program:(if $ep == "claude-desktop" then "" else $term end)}' --arg term "$TERM_NAME")"
   echo "added $id ($state)"
 }
 
@@ -69,6 +80,14 @@ set_state() { # name state
   echo "$id -> $2"
 }
 
+set_tool() { # name tool
+  local id="sim-$1" out
+  [ -f "$DATA_DIR/$id.json" ] || { echo "no such session: $id" >&2; exit 1; }
+  out=$(jq --arg t "${2:-}" 'if .state == "working" then .tool = $t else . end' "$DATA_DIR/$id.json")
+  write "$id" "$out"
+  echo "$id tool -> ${2:-(thinking)}"
+}
+
 cmd=${1:-help}
 shift || true
 case "$cmd" in
@@ -80,6 +99,7 @@ case "$cmd" in
     ;;
   add) add "$@" ;;
   set) set_state "$@" ;;
+  tool) set_tool "$@" ;;
   finish)
     add "$1" working "Long running task" "${2:-372}"
     sleep 1
@@ -102,5 +122,5 @@ case "$cmd" in
     rm -f "$DATA_DIR"/sim-*.json
     echo "removed sim-* sessions"
     ;;
-  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

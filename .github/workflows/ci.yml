@@ -5,11 +5,38 @@ on:
     branches: [main]
   pull_request:
 
+# Each job runs only when its platform (or shared files) changed; see the `changes` job.
+
 permissions:
   contents: read
 
 jobs:
-  build:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.filter.outputs.macos }}
+      linux: ${{ steps.filter.outputs.linux }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            common: &common
+              - 'shared/**'
+              - 'scripts/**'
+              - '*.sh'
+              - '.github/workflows/ci.yml'
+            macos:
+              - *common
+              - 'macos/**'
+            linux:
+              - *common
+              - 'linux/**'
+
+  macos:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,11 +45,11 @@ jobs:
         run: swiftc --version
 
       - name: Build the app
-        run: app/build.sh
+        run: macos/build.sh
 
       - name: Check the bundle
         run: |
-          APP="app/build/Claude Session Monitor.app"
+          APP="macos/build/Claude Session Monitor.app"
           plutil -lint "$APP/Contents/Info.plist"
           test -x "$APP/Contents/MacOS/ClaudeSessionMonitor"
           test -f "$APP/Contents/Resources/AppIcon.icns"
@@ -30,7 +57,7 @@ jobs:
 
       - name: Smoke-test the hook and the hook installer
         run: |
-          BIN="$PWD/app/build/Claude Session Monitor.app/Contents/MacOS/ClaudeSessionMonitor"
+          BIN="$PWD/macos/build/Claude Session Monitor.app/Contents/MacOS/ClaudeSessionMonitor"
           T="$RUNNER_TEMP/csm"; mkdir -p "$T/data" "$T/claude"
           # the hook: silent, exit 0, writes the record
           out=$(printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"ci1","cwd":"/tmp/p","prompt":"hi"}' \
@@ -52,4 +79,67 @@ jobs:
         run: brew install shellcheck
 
       - name: Shellcheck
-        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+        run: git ls-files -z '*.sh' ':!linux/' | xargs -0 shellcheck
+
+  linux:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: sudo apt-get install -y --no-install-recommends shellcheck jq libglib2.0-bin
+
+      - name: Shellcheck
+        run: git ls-files -z '*.sh' ':!macos/' | xargs -0 shellcheck
+
+      - name: Module tests (activity, colors, icons, animations)
+        run: linux/tests/run.sh
+
+      - name: Icons match the generator
+        run: |
+          python3 linux/tools/make-icons.py
+          git diff --exit-code -- linux/extension/icons
+
+      - name: Extension files
+        run: |
+          jq -e '.uuid == "claude-session-monitor@local"' linux/extension/metadata.json
+          glib-compile-schemas --strict --dry-run linux/extension/schemas
+          # syntax only: gi:// and resource:// imports are not resolved by --check
+          d="$RUNNER_TEMP/js"; mkdir -p "$d"
+          for f in linux/extension/*.js; do cp "$f" "$d/$(basename "$f" .js).mjs"; node --check "$d/$(basename "$f" .js).mjs"; done
+
+      - name: Smoke-test the hook and the hook installer
+        run: |
+          HOOK="$PWD/linux/hooks/csm-hook.sh"
+          T="$RUNNER_TEMP/csm"; mkdir -p "$T/data" "$T/claude"
+          # the hook: silent, exit 0, writes the record
+          out=$(printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"ci1","cwd":"/tmp/p","prompt":"hi"}' \
+                | CSM_DATA_DIR="$T/data" CLAUDE_CODE_ENTRYPOINT=cli "$HOOK")
+          test -z "$out"
+          jq -e '.state == "working" and .last_prompt == "hi" and .entrypoint == "cli"' "$T/data/ci1.json"
+          # the same record format as the macOS app: ISO-8601 UTC timestamps
+          jq -e '[.started_at, .state_since, .turn_started_at] | all(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))' "$T/data/ci1.json"
+          printf '%s' '{"hook_event_name":"PreToolUse","session_id":"ci1","tool_name":"Bash"}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          jq -e '.tool == "Bash"' "$T/data/ci1.json"
+          printf '%s' '{"hook_event_name":"Notification","session_id":"ci1","notification_type":"permission_prompt","message":"ok?"}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          jq -e '.state == "waiting" and .message == "ok?"' "$T/data/ci1.json"
+          printf '%s' '{"hook_event_name":"PostToolUse","session_id":"ci1"}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          jq -e '.state == "working" and .tool == "" and .message == ""' "$T/data/ci1.json"
+          # PreToolUse with no record yet (installed mid-turn): a working record
+          printf '%s' '{"hook_event_name":"PreToolUse","session_id":"ci2","tool_name":"Edit"}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          jq -e '.state == "working" and .tool == "Edit"' "$T/data/ci2.json"
+          printf '%s' '{"hook_event_name":"Stop","session_id":"ci1"}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          jq -e '.state == "idle"' "$T/data/ci1.json"
+          printf 'not json' | CSM_DATA_DIR="$T/data" "$HOOK"
+          printf '%s' '{"hook_event_name":"SessionEnd","session_id":"ci1"}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          test ! -e "$T/data/ci1.json"
+          # the installer: keeps other settings, is idempotent, removes cleanly
+          export HOME="$T/home" CLAUDE_CONFIG_DIR="$T/claude"
+          echo '{"model":"x","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"other"}]}]}}' > "$T/claude/settings.json"
+          linux/install.sh --hooks-only
+          jq -e '.model == "x" and (.hooks | keys | length) == 7 and (.hooks.Stop | length) == 2' "$T/claude/settings.json"
+          linux/install.sh --hooks-only | grep -q "no change"
+          linux/uninstall.sh
+          jq -e '.model == "x" and (.hooks | keys) == ["Stop"] and .hooks.Stop[0].hooks[0].command == "other"' "$T/claude/settings.json"

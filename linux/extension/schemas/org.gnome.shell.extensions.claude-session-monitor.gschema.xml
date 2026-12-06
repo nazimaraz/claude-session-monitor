@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The same settings as the macOS app (macos/Sources/Preferences.swift, PrefKey). -->
+<schemalist>
+  <enum id="org.gnome.shell.extensions.claude-session-monitor.PanelIcon">
+    <value nick="code" value="0"/>
+    <value nick="sparkle" value="1"/>
+    <value nick="sparkles" value="2"/>
+    <value nick="text-bubble" value="3"/>
+    <value nick="bubbles" value="4"/>
+    <value nick="brain" value="5"/>
+    <value nick="stack" value="6"/>
+    <value nick="wand" value="7"/>
+    <value nick="terminal" value="8"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.claude-session-monitor.Animation">
+    <value nick="robot" value="0"/>
+    <value nick="mascot" value="1"/>
+    <value nick="dots" value="2"/>
+    <value nick="bars" value="3"/>
+    <value nick="spinner" value="4"/>
+    <value nick="pulse" value="5"/>
+    <value nick="sparkle" value="6"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.claude-session-monitor.Color">
+    <value nick="system" value="0"/>
+    <value nick="accent" value="1"/>
+    <value nick="claude" value="2"/>
+    <value nick="orange" value="3"/>
+    <value nick="red" value="4"/>
+    <value nick="pink" value="5"/>
+    <value nick="purple" value="6"/>
+    <value nick="blue" value="7"/>
+    <value nick="teal" value="8"/>
+    <value nick="green" value="9"/>
+    <value nick="yellow" value="10"/>
+    <value nick="custom" value="11"/>
+  </enum>
+
+  <schema id="org.gnome.shell.extensions.claude-session-monitor"
+          path="/org/gnome/shell/extensions/claude-session-monitor/">
+    <!-- Notifications -->
+    <key name="min-notify-duration" type="i">
+      <range min="0" max="3600"/>
+      <default>10</default>
+      <summary>Notify when finished after at least this many seconds</summary>
+      <description>Turns shorter than this finish silently.</description>
+    </key>
+    <key name="notify-only-unfocused" type="b">
+      <default>true</default>
+      <summary>Notify only when the session's terminal is not focused</summary>
+    </key>
+    <key name="play-sound" type="b">
+      <default>true</default>
+      <summary>Play a sound with notifications</summary>
+    </key>
+    <key name="muted" type="b">
+      <default>false</default>
+      <summary>Mute all notifications</summary>
+    </key>
+
+    <!-- Appearance -->
+    <key name="show-all-sessions" type="b">
+      <default>true</default>
+      <summary>Show every session in the menu</summary>
+      <description>When off, max-sessions limits the menu; the counts still include every session.</description>
+    </key>
+    <key name="max-sessions" type="i">
+      <range min="1" max="999"/>
+      <default>10</default>
+      <summary>Sessions shown when not showing all</summary>
+      <description>Waiting and working first, then the most recent idle ones.</description>
+    </key>
+    <key name="show-activity" type="b">
+      <default>true</default>
+      <summary>Show activity in the top bar</summary>
+      <description>While a session works: an animation and what it is doing.</description>
+    </key>
+    <key name="show-activity-time" type="b">
+      <default>true</default>
+      <summary>Show how long the turn has run</summary>
+    </key>
+    <key name="activity-animation" enum="org.gnome.shell.extensions.claude-session-monitor.Animation">
+      <default>'robot'</default>
+      <summary>Top bar animation</summary>
+    </key>
+    <key name="activity-color" enum="org.gnome.shell.extensions.claude-session-monitor.Color">
+      <default>'system'</default>
+      <summary>Animation color</summary>
+    </key>
+    <key name="activity-custom-color" type="s">
+      <default>'#D97757'</default>
+      <summary>Custom animation color (#RRGGBB), used when activity-color is custom</summary>
+    </key>
+    <key name="show-badges" type="b">
+      <default>true</default>
+      <summary>Show counts in the top bar</summary>
+      <description>Sessions waiting for you, and sessions that finished since you last looked.</description>
+    </key>
+    <key name="waiting-badge-color" enum="org.gnome.shell.extensions.claude-session-monitor.Color">
+      <default>'orange'</default>
+      <summary>Color of the waiting count, the icon while a session waits, and waiting rows</summary>
+    </key>
+    <key name="finished-badge-color" enum="org.gnome.shell.extensions.claude-session-monitor.Color">
+      <default>'blue'</default>
+      <summary>Color of the finished count and of finished rows</summary>
+    </key>
+    <key name="panel-icon" enum="org.gnome.shell.extensions.claude-session-monitor.PanelIcon">
+      <default>'code'</default>
+      <summary>Top bar icon</summary>
+    </key>
+
+    <!-- Claude Code connection -->
+    <key name="hooks-declined" type="b">
+      <default>false</default>
+      <summary>Not Now / Disconnect was chosen: don't offer to connect at startup</summary>
+    </key>
+
+    <!-- Internal: Preferences bumps this to ask the extension for a test notification. -->
+    <key name="test-notification" type="i">
+      <default>0</default>
+      <summary>Test notification request counter (internal)</summary>
+    </key>
+  </schema>
+</schemalist>
