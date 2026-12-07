@@ -55,7 +55,9 @@ export default class ClaudeSessionMonitorPrefs extends ExtensionPreferences {
         const settings = this.getSettings();
         window._csmSettings = settings; // keep alive for the window's lifetime
         window.title = 'Claude Session Monitor Preferences';
-        window.set_default_size(500, 820);
+        // The page scrolls, so the window need not hold every row: keep it inside the smallest
+        // screen (minus room for the top bar and window title) instead of a fixed 820 px.
+        window.set_default_size(500, this._defaultHeight());
         const css = new Gtk.CssProvider();
         css.load_from_string(`
             .csm-stepper { border-radius: 6px; background-color: alpha(currentColor, 0.1); }
@@ -73,6 +75,22 @@ export default class ClaudeSessionMonitorPrefs extends ExtensionPreferences {
         page.add(this._dataGroup());
         page.add(this._footerGroup());
         window.add(page);
+    }
+
+    /** 640 px, or less when a monitor is too short for it. */
+    _defaultHeight() {
+        const preferred = 640;
+        try {
+            const monitors = Gdk.Display.get_default().get_monitors();
+            let shortest = Infinity;
+            for (let i = 0; i < monitors.get_n_items(); i++)
+                shortest = Math.min(shortest, monitors.get_item(i).get_geometry().height);
+            if (Number.isFinite(shortest))
+                return Math.max(360, Math.min(preferred, shortest - 160));
+        } catch (e) {
+            console.warn(`[csm] could not read the monitor size: ${e.message}`);
+        }
+        return preferred;
     }
 
     // --- Claude Code ------------------------------------------------------------------------
