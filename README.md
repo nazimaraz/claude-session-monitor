@@ -13,7 +13,7 @@ Lists the Claude Code sessions running on your computer, shows what each one is 
 | Platform | What it is | Install | Docs |
 |---|---|---|---|
 | **macOS** 13+ | menu bar app (Swift) | [download the .dmg](https://github.com/nazimaraz/claude-session-monitor/releases/latest) or `./install.sh` | [macos/README.md](macos/README.md) |
-| **Linux**, GNOME Shell 46–50 | top bar extension (GJS + bash/jq hook) | `./install.sh` | [linux/README.md](linux/README.md) |
+| **Linux**, GNOME Shell 46–50 | top bar extension (GJS + bash/jq hook) | [download the .tar.gz](https://github.com/nazimaraz/claude-session-monitor/releases) (`linux-v*` releases) or `./install.sh` | [linux/README.md](linux/README.md) |
 
 `./install.sh` and `./uninstall.sh` at the root pick the right version for your system and
 pass their options on.
@@ -30,7 +30,7 @@ behaviour both follow, and what each platform does differently.
 
 ```
 macos/      Swift menu bar app, its installer, packaging and CHANGELOG
-linux/      GNOME Shell extension, hook script, installer
+linux/      GNOME Shell extension, hook script, installer, packaging and CHANGELOG
 shared/     the hook/record contract both follow
 scripts/    csm-simulate.sh: fake sessions for testing either version
 install.sh / uninstall.sh   dispatch to macos/ or linux/

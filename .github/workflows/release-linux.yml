@@ -1,0 +1,94 @@
+name: Release Linux
+
+# Linux release. Push a tag like linux-v1.0.0 (matching "version-name" in
+# linux/extension/metadata.json) to package the GNOME Shell extension and publish it as a
+# GitHub Release with the linux/CHANGELOG.md section as notes. The release is not marked
+# Latest, so releases/latest keeps pointing at the macOS app.
+# Run it by hand (Actions › Release Linux › Run workflow) to only build the packages, kept as
+# a workflow artifact.
+on:
+  push:
+    tags: ["linux-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: sudo apt-get install -y --no-install-recommends jq libglib2.0-bin zip unzip
+
+      - name: Tag matches the extension version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="$(jq -r '."version-name"' linux/extension/metadata.json)"
+          if [ "linux-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match linux/extension/metadata.json version-name $version"
+            exit 1
+          fi
+
+      - name: Package
+        run: linux/scripts/package.sh
+
+      - name: Check the packages
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          t="$(mktemp -d)"
+          tar -xzf claude-session-monitor-linux-*.tar.gz -C "$t"
+          d="$(echo "$t"/claude-session-monitor-linux-*)"
+          test -x "$d/install.sh" && test -x "$d/uninstall.sh" && test -x "$d/hooks/csm-hook.sh"
+          jq -e '.uuid == "claude-session-monitor@local"' "$d/extension/metadata.json"
+          z="$(mktemp -d)"
+          unzip -q claude-session-monitor-linux-*.shell-extension.zip -d "$z"
+          jq -e '.uuid == "claude-session-monitor@local"' "$z/metadata.json"
+          test -f "$z/extension.js" && test -f "$z/prefs.js" && test -x "$z/csm-hook.sh"
+          test -f "$z/schemas/gschemas.compiled"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClaudeSessionMonitor-Linux
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#linux-v}"
+          # this version's CHANGELOG section ("## 1.0.0 — date" up to the next "## ")
+          awk -v v="$version" '
+            $0 ~ "^## " v "( |$)" { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' linux/CHANGELOG.md >notes.md
+          [ -s notes.md ] || { echo "::error::no '## $version' section in linux/CHANGELOG.md"; exit 1; }
+          cat >>notes.md <<'NOTES'
+
+          ---
+
+          ### Install
+
+          Needs GNOME Shell 46–50 and `jq` (`sudo apt install jq`).
+
+          1. Download `claude-session-monitor-linux-*.tar.gz`, extract it and run `./install.sh`
+             in the extracted folder. It installs the hook, connects it to Claude Code and
+             installs and enables the extension.
+          2. Log out and back in (on Wayland, GNOME Shell loads a new extension only at login).
+          3. Restart running Claude Code sessions so they pick up the hooks.
+
+          Or install only the extension with
+          `gnome-extensions install claude-session-monitor-linux-*.shell-extension.zip`, log out
+          and back in, enable it in the Extensions app, and click **Connect** when it asks to
+          connect to Claude Code.
+
+          Unofficial. Not affiliated with Anthropic.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/* --latest=false \
+            --title "Claude Session Monitor for Linux $version" --notes-file notes.md

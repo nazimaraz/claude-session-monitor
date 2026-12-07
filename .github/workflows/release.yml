@@ -2,7 +2,7 @@ name: Release
 
 # macOS release. Push a tag like v1.2.0 (matching CFBundleShortVersionString in
 # macos/Info.plist) to build the universal app and publish it as a GitHub Release with the
-# macos/CHANGELOG.md section as notes. (Linux releases, when added, use linux-v* tags.)
+# macos/CHANGELOG.md section as notes. (Linux releases use linux-v* tags: release-linux.yml.)
 # Run it by hand (Actions › Release › Run workflow) to only build the packages, kept as a
 # workflow artifact.
 on:

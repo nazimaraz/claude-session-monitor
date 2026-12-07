@@ -21,10 +21,22 @@ untested.
 
 ## Install
 
+**From a release:** download `claude-session-monitor-linux-<version>.tar.gz` from the
+[Releases](https://github.com/nazimaraz/claude-session-monitor/releases) page (tags
+`linux-v*`; the macOS releases are the `v*` ones), extract it and run `./install.sh` in the
+extracted folder. **From a clone:** run `./install.sh` at the repository root.
+
 ```bash
 sudo apt install jq            # if missing
+tar -xzf claude-session-monitor-linux-*.tar.gz
+cd claude-session-monitor-linux-*/
 ./install.sh
 ```
+
+The release also has `claude-session-monitor-linux-<version>.shell-extension.zip`, the
+extension alone: `gnome-extensions install <zip>`, log out and back in, enable it in the
+Extensions app and click **Connect** when it asks (see
+[Connecting from the extension](#connecting-from-the-extension)).
 
 `install.sh` (at the repository root, or `linux/install.sh`):
 1. copies `hooks/csm-hook.sh` to `~/.local/share/claude-session-monitor/`
@@ -231,6 +243,16 @@ right away.
   the item's accessible name.
 - **Updating needs a new login on Wayland:** GNOME Shell keeps the code it loaded.
 
+## Releasing
+
+1. Set `version-name` in `linux/extension/metadata.json` and add its section to
+   [`CHANGELOG.md`](CHANGELOG.md) (`## 1.0.0 — <date>`).
+2. Push a `linux-v<version>` tag. The **Release Linux** workflow
+   (`.github/workflows/release-linux.yml`) checks that the tag matches `version-name`, runs
+   `linux/scripts/package.sh` and publishes the `.tar.gz`, the `.shell-extension.zip` and
+   `SHA256SUMS` with the CHANGELOG section as notes. It is not marked Latest, so
+   `releases/latest` stays the macOS app.
+
 ## Testing without Claude Code
 
 [`scripts/csm-simulate.sh`](../scripts/csm-simulate.sh) writes fake records (shared with
@@ -317,6 +339,8 @@ linux/
   hooks/csm-hook.sh                 the single hook script (dispatches on hook_event_name)
   tools/make-icons.py               draws the top bar icons into extension/icons/
   tests/                            node tests of the GNOME-free modules
+  scripts/package.sh                release packages into dist/ (.tar.gz, .shell-extension.zip)
+  CHANGELOG.md
   install.sh / uninstall.sh
   extension/
     metadata.json
