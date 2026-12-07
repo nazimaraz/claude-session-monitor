@@ -286,8 +286,9 @@ struct PreferencesView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermission()
         }
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
+        // The grouped form scrolls, so the window need not hold every row (see PreferencesWindowController).
+        .frame(width: PreferencesWindowController.width)
+        .frame(minHeight: PreferencesWindowController.minHeight)
     }
 }
 
@@ -315,6 +316,17 @@ private struct ActivityPreview: View {
 }
 
 final class PreferencesWindowController {
+    static let width: CGFloat = 460
+    static let minHeight: CGFloat = 360
+    private static let preferredHeight: CGFloat = 640
+
+    /// 640 pt, or less when a screen is too short for it: the shortest screen's usable height
+    /// (menu bar and Dock excluded) minus room for the title bar, never under 360 pt.
+    static func defaultHeight() -> CGFloat {
+        guard let shortest = NSScreen.screens.map(\.visibleFrame.height).min() else { return preferredHeight }
+        return max(minHeight, min(preferredHeight, shortest - 80))
+    }
+
     private var window: NSWindow?
     private let dataDirectory: URL
     private let sendTest: () -> Void
@@ -327,10 +339,15 @@ final class PreferencesWindowController {
     func show() {
         if window == nil {
             let host = NSHostingController(rootView: PreferencesView(dataDirectory: dataDirectory, sendTest: sendTest))
+            host.sizingOptions = [] // the window sets its own height; the form scrolls inside it
             let w = NSWindow(contentViewController: host)
             w.title = "Claude Session Monitor Preferences"
-            w.styleMask = [.titled, .closable]
+            w.styleMask = [.titled, .closable, .resizable]
             w.isReleasedWhenClosed = false
+            // Only the height can change: a fixed-width column of settings.
+            w.contentMinSize = NSSize(width: Self.width, height: Self.minHeight)
+            w.contentMaxSize = NSSize(width: Self.width, height: .greatestFiniteMagnitude)
+            w.setContentSize(NSSize(width: Self.width, height: Self.defaultHeight()))
             w.center()
             window = w
         }
