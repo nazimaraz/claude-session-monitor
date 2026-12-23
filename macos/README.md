@@ -205,6 +205,7 @@ Claude Code ──hook (stdin JSON)──▶ ClaudeSessionMonitor --hook ──a
 | `SessionStart` | create the record (`state: idle`), or refresh `pid`/`cwd` on resume/compact |
 | `UserPromptSubmit` | `state: working`, `last_prompt` (80 chars), `turn_started_at`; clears `message` and `tool` |
 | `Stop` | `state: idle`; clears `tool` |
+| `StopFailure` | sent instead of `Stop` when an API error (usage limit, auth, server error…) ended the turn: `state: idle`, like `Stop`. A subagent's failure changes nothing |
 | `Notification` | `state: waiting` and `message`. Ignores `idle_prompt`, the ~60 s "waiting for your input" nudge, so idle sessions don't all turn "waiting", and `auth_success`. |
 | `PreToolUse` | `tool`: the tool about to run (shown as "Running command", "Editing"…). Also `waiting → working`, and creates a `working` record if there is none. An idle session stays idle. |
 | `PostToolUse` | clears `tool`. Also `waiting → working`: a tool ran, so the permission prompt was answered. If there is no record yet, it creates one as `working`. |

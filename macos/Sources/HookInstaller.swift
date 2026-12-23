@@ -10,7 +10,7 @@ import AppKit
 /// - Entries from earlier versions (the `csm-hook.sh` script) and entries pointing at an
 ///   older location of the app are replaced.
 enum HookInstaller {
-    static let events = ["SessionStart", "UserPromptSubmit", "Stop", "Notification",
+    static let events = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification",
                          "PreToolUse", "PostToolUse", "SessionEnd"]
 
     enum Status: Equatable {

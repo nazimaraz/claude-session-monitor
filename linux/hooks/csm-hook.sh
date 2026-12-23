@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Claude Session Monitor — Claude Code hook (unofficial; not affiliated with Anthropic).
 #
-# Wired to SessionStart, UserPromptSubmit, Stop, Notification, PreToolUse,
-# PostToolUse and SessionEnd (the same events as the macOS app, see shared/PROTOCOL.md). Reads the hook JSON from stdin and maintains one record per session:
+# Wired to SessionStart, UserPromptSubmit, Stop, StopFailure, Notification, PreToolUse,
+# PostToolUse, SubagentStart, SubagentStop and SessionEnd (see shared/PROTOCOL.md). Reads the hook JSON from stdin and maintains one record per session:
 #   ${XDG_CACHE_HOME:-~/.cache}/claude-session-monitor/sessions/<session_id>.json
 #
 # Contract: fast, silent on stdout (SessionStart/UserPromptSubmit stdout would be
@@ -69,7 +69,8 @@ main() {
         SessionEnd)
             rm -f -- "$file"
             return 0 ;;
-        SessionStart|UserPromptSubmit|Stop|Notification|PreToolUse|PostToolUse) ;;
+        SessionStart|UserPromptSubmit|Stop|StopFailure|Notification|PreToolUse|PostToolUse) ;;
+        SubagentStart|SubagentStop) ;;
         *) return 0 ;;
     esac
 
@@ -86,6 +87,22 @@ main() {
         def setstate($s; $now): if .state == $s then . else .state = $s | .state_since = $now end;
         def oneline: gsub("[\\s]+"; " ") | sub("^ "; "") | sub(" $"; "");
         def trunc($n): if length > $n then .[0:($n - 1)] + "…" else . end;
+        def task_label($i): (($i.description // "") | if . == "" then ($i.command // "") else . end)
+                       | tostring | oneline | trunc(60);
+        # Background work a tool started or stopped. Commands and monitors are processes
+        # (the extension checks they still run); agents last until SubagentStop.
+        def background_tasks($in; $now):
+            ($in.tool_input // {}) as $i
+            | ($in.tool_response | if type == "object" then . else {} end) as $r
+            | if ($r.backgroundTaskId // "") != "" then
+                  .tasks[$r.backgroundTaskId] = {kind: "command", label: task_label($i), started_at: $now}
+              elif $in.tool_name == "Monitor" and ($r.taskId // "") != "" then
+                  .tasks[$r.taskId] = {kind: "monitor", label: task_label($i), started_at: $now}
+              elif ($r.agentId // "") != "" and .tasks[$r.agentId] != null then
+                  .tasks[$r.agentId].label = task_label($i)
+              elif ($r.task_id // "") != "" then
+                  del(.tasks[$r.task_id])
+              else . end;
 
         (now | floor | todate) as $now
         | . as $in
@@ -99,6 +116,8 @@ main() {
         | if $entrypoint != "" then .entrypoint = $entrypoint else . end
         | .session_id = $in.session_id
         | .cwd = ($in.cwd // .cwd // "")
+        # the extension reads its end to see a turn the user interrupted (no hook event for that)
+        | .transcript_path = ($in.transcript_path // .transcript_path // "")
         | .pid = (if $pid > 0 then $pid else .pid end)
         | del(.updated_at)
         | if $in.hook_event_name == "SessionStart" then
@@ -112,9 +131,18 @@ main() {
               # wrappers of the desktop app are snake_case): keep the last real prompt.
               | (($in.prompt // "") | test("^\\s*<[a-z]+(-[a-z]+)+[\\s>]")) as $injected
               | (if $injected then . else .last_prompt = (($in.prompt // "") | oneline | trunc(80)) end)
+              # a background task that ended
+              | ([($in.prompt // "") | capture("<task-id>(?<id>[^<]+)</task-id>[\\s\\S]*<status>(completed|failed|killed|stopped)</status>")?]
+                 | .[0].id // null) as $ended
+              | (if $ended != null then del(.tasks[$ended]) else . end)
               | .message = "" | .tool = ""
           elif $in.hook_event_name == "Stop" then
               setstate("idle"; $now) | .message = "" | .tool = ""
+          elif $in.hook_event_name == "StopFailure" then
+              # Sent instead of Stop when an API error (usage limit, auth, server error…)
+              # ended the turn. From a subagent (agent_id set) only that subagent ended.
+              if ($in.agent_id // "") != "" then del(.tasks[$in.agent_id])
+              else setstate("idle"; $now) | .message = "" | .tool = "" end
           elif $in.hook_event_name == "Notification" then
               # idle_prompt = "Claude is waiting for your input" reminder after a
               # turn already ended; auth_success is informational. Neither is a
@@ -124,6 +152,13 @@ main() {
                     or ($t == "" and (($in.message // "") | test("waiting for your input"; "i"))))
               then .
               else setstate("waiting"; $now) | .message = (($in.message // "") | oneline) end
+          elif $in.hook_event_name == "SubagentStart" then
+              # a subagent runs until SubagentStop; the Agent tool response names it below
+              if ($in.agent_id // "") == "" then . else
+                  .tasks[$in.agent_id] = {kind: "agent", label: ($in.agent_type // ""), started_at: $now}
+              end
+          elif $in.hook_event_name == "SubagentStop" then
+              if ($in.agent_id // "") == "" then . else del(.tasks[$in.agent_id]) end
           elif $in.hook_event_name == "PreToolUse" or $in.hook_event_name == "PostToolUse" then
               # PreToolUse records the running tool, PostToolUse clears it. Either way a
               # tool is moving, so a pending permission prompt was answered: waiting ->
@@ -134,7 +169,13 @@ main() {
                else . end)
               | .tool = (if .state == "working" and $in.hook_event_name == "PreToolUse"
                          then ($in.tool_name // "") else "" end)
+              | if $in.hook_event_name == "PostToolUse" then background_tasks($in; $now) else . end
           else . end
+        | if (.tasks | type) == "object" then
+              # keep the 20 newest: finished commands are only seen by their process ending
+              .tasks |= (to_entries | sort_by(.value.started_at // "") | .[-20:] | from_entries)
+              | if .tasks == {} then del(.tasks) else . end
+          else del(.tasks) end
     ' <<<"$input" >"$tmp" && [[ -s $tmp ]]; then
         mv -f -- "$tmp" "$file"
     else

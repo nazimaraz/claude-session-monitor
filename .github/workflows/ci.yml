@@ -70,7 +70,7 @@ jobs:
           # the installer: keeps other settings, is idempotent, removes cleanly
           echo '{"model":"x","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"other"}]}]}}' > "$T/claude/settings.json"
           CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --install-hooks
-          jq -e '.model == "x" and (.hooks | keys | length) == 7 and (.hooks.Stop | length) == 2' "$T/claude/settings.json"
+          jq -e '.model == "x" and (.hooks | keys | length) == 8 and (.hooks.Stop | length) == 2' "$T/claude/settings.json"
           CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --install-hooks | grep -q "already up to date"
           CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --uninstall-hooks
           jq -e '.model == "x" and (.hooks | keys) == ["Stop"] and .hooks.Stop[0].hooks[0].command == "other"' "$T/claude/settings.json"
@@ -132,6 +132,14 @@ jobs:
           jq -e '.state == "working" and .tool == "Edit"' "$T/data/ci2.json"
           printf '%s' '{"hook_event_name":"Stop","session_id":"ci1"}' | CSM_DATA_DIR="$T/data" "$HOOK"
           jq -e '.state == "idle"' "$T/data/ci1.json"
+          # background tasks: a command, a subagent; ended by a task notification and SubagentStop
+          printf '%s' '{"hook_event_name":"PostToolUse","session_id":"ci1","tool_name":"Bash","tool_input":{"description":"Run tests"},"tool_response":{"backgroundTaskId":"b1"}}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          printf '%s' '{"hook_event_name":"SubagentStart","session_id":"ci1","agent_id":"a1","agent_type":"Explore"}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          printf '%s' '{"hook_event_name":"PostToolUse","session_id":"ci1","tool_name":"Agent","tool_input":{"description":"Map the code"},"tool_response":{"status":"async_launched","agentId":"a1"}}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          jq -e '.state == "idle" and .tasks.b1.kind == "command" and .tasks.b1.label == "Run tests" and .tasks.a1.label == "Map the code"' "$T/data/ci1.json"
+          printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"ci1","prompt":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          printf '%s' '{"hook_event_name":"SubagentStop","session_id":"ci1","agent_id":"a1"}' | CSM_DATA_DIR="$T/data" "$HOOK"
+          jq -e '.last_prompt == "hi" and (has("tasks") | not)' "$T/data/ci1.json"
           printf 'not json' | CSM_DATA_DIR="$T/data" "$HOOK"
           printf '%s' '{"hook_event_name":"SessionEnd","session_id":"ci1"}' | CSM_DATA_DIR="$T/data" "$HOOK"
           test ! -e "$T/data/ci1.json"
@@ -139,7 +147,7 @@ jobs:
           export HOME="$T/home" CLAUDE_CONFIG_DIR="$T/claude"
           echo '{"model":"x","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"other"}]}]}}' > "$T/claude/settings.json"
           linux/install.sh --hooks-only
-          jq -e '.model == "x" and (.hooks | keys | length) == 7 and (.hooks.Stop | length) == 2' "$T/claude/settings.json"
+          jq -e '.model == "x" and (.hooks | keys | length) == 10 and (.hooks.Stop | length) == 2' "$T/claude/settings.json"
           linux/install.sh --hooks-only | grep -q "no change"
           linux/uninstall.sh
           jq -e '.model == "x" and (.hooks | keys) == ["Stop"] and .hooks.Stop[0].hooks[0].command == "other"' "$T/claude/settings.json"

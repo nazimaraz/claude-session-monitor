@@ -94,3 +94,27 @@
   font-size: 0.85em;
   color: #9a9996;
 }
+/* background tasks under a session; the time lines up with the session's (tag slot width) */
+.csm-task {
+  padding-left: 16px;
+}
+.csm-task-kind {
+  font-size: 0.8em;
+  font-weight: 600;
+  min-width: 5.4em;
+  margin-right: 6px;
+  color: #9a9996;
+}
+.csm-task-label {
+  font-size: 0.85em;
+  color: #9a9996;
+}
+.csm-task-elapsed {
+  font-size: 0.85em;
+  font-feature-settings: "tnum";
+  min-width: 4.4em;
+  margin-left: 16px;
+  margin-right: 2.6em;
+  text-align: right;
+  color: #9a9996;
+}

@@ -1,17 +1,25 @@
 // Claude Session Monitor — session record store.
-// Watches the sessions directory with Gio.FileMonitor (event driven, no polling)
-// and keeps a Map<session_id, record> of live sessions. Same rules as the macOS app
+// Watches the sessions directory with Gio.FileMonitor (event driven) and keeps a
+// Map<session_id, record> of live sessions, each with its running background tasks. Two things
+// are looked at on a timer because no hook event reports them: background commands ending,
+// and the user interrupting a turn (read from the end of the session's transcript). Same rules as the macOS app
 // (macos/Sources/SessionStore.swift): records whose process is gone are hidden at once and
 // deleted by the 30 s prune, which also deletes unreadable records older than a day.
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
+import {taskIdFromOutput, backgroundTasks, interruptedAt, withInterruption} from './activity.js';
+
 export const STATE_ORDER = {waiting: 0, working: 1, idle: 2};
 const STALE_UNREADABLE_S = 86400;
 
 const RELOAD_DEBOUNCE_MS = 75;
 const PRUNE_INTERVAL_S = 30;
+// background commands end without a hook event, so their processes are looked at this often
+const TASKS_INTERVAL_S = 3;
+// how much of a transcript's end is read to find an interruption
+const TRANSCRIPT_TAIL_BYTES = 64 * 1024;
 
 export function sessionsDir() {
     return GLib.build_filenamev([GLib.get_user_cache_dir(), 'claude-session-monitor', 'sessions']);
@@ -34,6 +42,122 @@ export function toSeconds(value) {
     }
     return null;
 }
+
+function readText(path) {
+    try {
+        const [ok, bytes] = GLib.file_get_contents(path);
+        return ok ? new TextDecoder().decode(bytes) : '';
+    } catch {
+        return '';
+    }
+}
+
+/** Direct children of a process (over all its threads). */
+function childPids(pid) {
+    const pids = [];
+    let en = null;
+    try {
+        en = Gio.File.new_for_path(`/proc/${pid}/task`).enumerate_children('standard::name',
+            Gio.FileQueryInfoFlags.NONE, null);
+        let info;
+        while ((info = en.next_file(null))) {
+            for (const child of readText(`/proc/${pid}/task/${info.get_name()}/children`).split(/\s+/)) {
+                if (/^\d+$/.test(child))
+                    pids.push(Number(child));
+            }
+        }
+    } catch {
+        // the process ended, or /proc/<pid>/task is not readable
+    } finally {
+        en?.close(null);
+    }
+    return pids;
+}
+
+/** Ids of the session's commands and monitors whose process still runs (foreground ones too). */
+export function liveTaskIds(pid, sessionId) {
+    if (!isPidAlive(pid))
+        return [];
+    const ids = [];
+    for (const child of childPids(pid)) {
+        let target = null;
+        try {
+            target = GLib.file_read_link(`/proc/${child}/fd/1`);
+        } catch {
+            continue;
+        }
+        const id = taskIdFromOutput(target, sessionId);
+        if (id)
+            ids.push(id);
+    }
+    return ids;
+}
+
+function parseTasks(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return [];
+    return Object.entries(value)
+        .filter(([id, t]) => /^[A-Za-z0-9_-]+$/.test(id) && t && typeof t === 'object')
+        .map(([id, t]) => ({
+            id,
+            kind: ['agent', 'command', 'monitor'].includes(t.kind) ? t.kind : 'command',
+            label: typeof t.label === 'string' ? t.label : '',
+            started_at: toSeconds(t.started_at),
+        }));
+}
+
+/** The last bytes of a file, or '' when it can't be read. */
+function readTail(file, size) {
+    let stream = null;
+    try {
+        stream = file.read(null);
+        const offset = Math.max(0, size - TRANSCRIPT_TAIL_BYTES);
+        if (offset > 0)
+            stream.seek(offset, GLib.SeekType.SET, null);
+        const bytes = stream.read_bytes(TRANSCRIPT_TAIL_BYTES, null);
+        return new TextDecoder().decode(bytes.toArray());
+    } catch {
+        return '';
+    } finally {
+        stream?.close(null);
+    }
+}
+
+// transcript path -> {key: size and mtime, at: interruptedAt() of its end}
+const interruptCache = new Map();
+
+/** When the user interrupted the session's turn, per its transcript; null when not. A
+ * transcript is read again only once it changed. */
+function transcriptInterruptedAt(path) {
+    if (!path)
+        return null;
+    const file = Gio.File.new_for_path(path);
+    let info;
+    try {
+        info = file.query_info('standard::size,time::modified,time::modified-usec',
+            Gio.FileQueryInfoFlags.NONE, null);
+    } catch {
+        return null;
+    }
+    const size = info.get_size();
+    const key = `${size}:${info.get_attribute_uint64('time::modified')}.${info.get_attribute_uint32('time::modified-usec')}`;
+    const cached = interruptCache.get(path);
+    if (cached?.key === key)
+        return cached.at;
+    const at = interruptedAt(readTail(file, size));
+    if (interruptCache.size > 100)
+        interruptCache.clear();
+    interruptCache.set(path, {key, at});
+    return at;
+}
+
+/** The record as shown: an interrupted turn as idle, and its running background tasks. */
+function derive(rec) {
+    const shown = rec.state === 'idle' ? rec : withInterruption(rec, transcriptInterruptedAt(rec.transcript_path));
+    return {...shown, background: backgroundTasks(shown.tasks, liveTaskIds(shown.pid, shown.session_id), shown.state === 'idle')};
+}
+
+const shownKey = rec => `${rec.state}|${rec.background.map(t => `${t.id}:${t.label}`).join(',')}`;
 
 function isRecordName(name) {
     return name && name.endsWith('.json') && !name.startsWith('.');
@@ -63,6 +187,8 @@ function parseRecord(text) {
         tool: str(r.tool),
         entrypoint: str(r.entrypoint),
         term_program: str(r.term_program),
+        transcript_path: /^\/.*\.jsonl$/.test(str(r.transcript_path)) ? r.transcript_path : '',
+        tasks: parseTasks(r.tasks),
     };
 }
 
@@ -78,6 +204,7 @@ export class SessionStore {
         this._monitorId = 0;
         this._reloadId = 0;
         this._pruneId = 0;
+        this._tasksId = 0;
         this._rearmId = 0;
     }
 
@@ -94,6 +221,24 @@ export class SessionStore {
             this._prune();
             return GLib.SOURCE_CONTINUE;
         });
+        this._tasksId = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, TASKS_INTERVAL_S, () => {
+            this._recheckTasks();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    /** Background commands come and go, and a turn can be interrupted, without touching the
+     * records: look at the processes and the transcripts. */
+    _recheckTasks() {
+        let changed = false;
+        const next = new Map();
+        for (const [id, rec] of this._sessions) {
+            const fresh = derive(rec);
+            changed ||= shownKey(fresh) !== shownKey(rec);
+            next.set(id, fresh);
+        }
+        if (changed)
+            this._emit(next, false);
     }
 
     _arm() {
@@ -131,10 +276,14 @@ export class SessionStore {
             GLib.source_remove(this._reloadId);
         if (this._pruneId)
             GLib.source_remove(this._pruneId);
+        if (this._tasksId)
+            GLib.source_remove(this._tasksId);
         this._reloadId = 0;
         this._pruneId = 0;
+        this._tasksId = 0;
         this._sessions = new Map();
         this._onChange = null;
+        interruptCache.clear();
     }
 
     _onMonitorEvent(file, otherFile, type) {
@@ -180,7 +329,7 @@ export class SessionStore {
                 const rec = this._readRecord(this._dir.get_child(name));
                 // dead process: hidden now, deleted by the next prune
                 if (rec && isPidAlive(rec.pid))
-                    next.set(rec.session_id, rec);
+                    next.set(rec.session_id, derive(rec));
             }
         } catch (e) {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))

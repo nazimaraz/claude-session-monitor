@@ -87,13 +87,17 @@ script directory, the extension and the session cache.
     was on screen when it finished.
 
   Both colors can be changed in Preferences, and **Show counts in the top bar** turns the
-  colored counts off (the number then counts working and waiting sessions). The icon is
-  dimmed when nothing is running or newly finished, and switches to its filled variant
+  colored counts off (the number then counts working and waiting sessions). Sessions that
+  only run background work count as working here. The icon is
+  dimmed when nothing is running (in the foreground or the background) or newly finished, and switches to its filled variant
   while something is. **Top bar icon** in Preferences picks the symbol.
   - While a session works, a small walking robot replaces the icon, followed by what the
     session is doing and how long the turn has run (`Running command  18m 43s`), `+N` for
     the other working sessions, and the blue finished count. The most recently started turn
-    is shown. While any session is waiting, the orange icon comes back instead. Turn this
+    is shown. When no session works but one still runs work in the background, it shows that
+    instead (`Background command  1m 21s`, `3 background tasks  6m 55s`: since the oldest
+    task started), and `+N` counts those sessions too. While any session is waiting, the
+    orange icon comes back instead. Turn this
     off with **Show activity in the top bar** in Preferences, or hide only the time with
     **Show how long the turn has run**. **Animation** picks the style: Robot, Claude mascot,
     Bouncing dots, Equalizer, Spinner, Pulse or Sparkle; **Animation color** paints it (top
@@ -101,11 +105,16 @@ script directory, the extension and the session cache.
     custom one). With animations turned off in GNOME's accessibility settings, it holds one
     frame and only the clock ticks.
 - **Menu:** lists live sessions, waiting first, then working, then idle. Each row shows:
-  - first line: the project folder name (and, for the desktop app, the session title), then
+  - first line: the project folder name (for the desktop app, the name of the environment
+    the session was started from, if any, and the session title), then
     the time in the current state (ticks every second while the menu is open) and an **APP**
     or **CLI** tag at the right edge: the Claude desktop app, or a terminal/editor,
   - second line: what it is doing (`waiting`, `running command`, `editing`, `finished`,
-    `idle`…), then the last prompt, or the permission message while waiting.
+    `idle`…), then the last prompt, or the permission message while waiting. An idle
+    session that still has work running in the background says `in background` (green),
+  - then one line per background task: background commands (`run_in_background`),
+    monitors and subagents, each with its description and how long it has run (up to five,
+    then `+N more in background`).
 - **Clicking a row** (or a notification) opens that session:
   - **Sessions in the Claude desktop app (Code tab):** opens that exact session through the
     app's `claude://code/continue?session=local_…` link. If that fails, it falls back to the
@@ -118,10 +127,10 @@ script directory, the extension and the session cache.
 
 ### Notifications
 
-- `<project>: finished in 6m 12s` when a session goes working → idle, if the turn took at
+- `<name>: finished in 6m 12s` when a session goes working → idle, if the turn took at
   least the minimum time. The body is the last prompt.
-- `<project>: needs your input` when a session goes to waiting. The body is the permission
-  message.
+- `<name>: needs your input` when a session goes to waiting. The body is the permission
+  message. The name is the same as in the menu.
 
 Neither is sent while the session's terminal window (or the Claude app) is focused, unless
 **Only when the session's terminal is not focused** is off. A newer notification for a
@@ -179,14 +188,28 @@ has the event table and the record schema. In short:
 | `SessionStart` | create the record (`state: idle`), or refresh `pid`/`cwd` on resume/compact |
 | `UserPromptSubmit` | `state: working`, `last_prompt` (80 chars), `turn_started_at`; clears `message` and `tool` |
 | `Stop` | `state: idle`; clears `tool` |
+| `StopFailure` | sent instead of `Stop` when an API error (usage limit, auth, server error…) ended the turn: `state: idle`, like `Stop`. From a subagent: removes it from `tasks` |
 | `Notification` | `state: waiting` and `message`. Ignores `idle_prompt` (the ~60 s "waiting for your input" nudge) and `auth_success`. |
 | `PreToolUse` | `tool`: the tool about to run (shown as "Running command", "Editing"…). Also `waiting → working`, and creates a `working` record if there is none. An idle session stays idle. |
-| `PostToolUse` | clears `tool`. Also `waiting → working`: a tool ran, so the permission prompt was answered. If there is no record yet, it creates one as `working`. |
+| `PostToolUse` | clears `tool`. Also `waiting → working`: a tool ran, so the permission prompt was answered. If there is no record yet, it creates one as `working`. A background command, monitor or subagent the tool started goes into `tasks` with its description; `TaskStop` removes one. |
+| `SubagentStart` / `SubagentStop` | add / remove the subagent in `tasks` |
 | `SessionEnd` | delete the record |
 
 The hook is a bash script (`csm-hook.sh`, with `jq`). It always exits 0 and prints nothing.
 That matters because `UserPromptSubmit` stdout would otherwise be added to Claude's context.
 It finds the Claude process by walking up the parent-process chain.
+
+A background command ends without any hook event (its notification often reaches Claude in
+the middle of a turn), so every 3 s the extension looks at the Claude process's children
+instead: Claude Code runs each background command and monitor as a child process whose
+stdout is `/tmp/claude-<uid>/<project>/<session_id>/tasks/<task_id>.output`. Those still
+running are listed, named from `tasks`; subagents are listed from `SubagentStart` until
+`SubagentStop`.
+
+Interrupting a turn (Esc, or the stop button in the Claude app) sends no hook event either,
+so every 3 s the extension also reads the end of each working session's transcript (the
+hook stores its `transcript_path`). When the last message is Claude Code's `[Request
+interrupted by user]`, the session shows as idle, without a "finished" notification.
 
 Every 30 s the extension deletes records whose `pid` no longer exists. This catches sessions
 in a terminal that was closed without `SessionEnd` firing. Records with a dead pid are hidden
@@ -202,7 +225,7 @@ right away.
 | Settings | GSettings `org.gnome.shell.extensions.claude-session-monitor` |
 | Notifications | GNOME Shell's message tray |
 | Autostart | the extension loads with GNOME Shell at login |
-| Desktop app sessions | read from `~/.config/Claude/claude-code-sessions/`, opened with `claude://` links |
+| Desktop app sessions | read from `~/.config/Claude/claude-code-sessions/` and `ccd-session-presets.json`, opened with `claude://` links |
 
 ## Privacy
 
@@ -212,15 +235,18 @@ right away.
   `~/.cache/claude-session-monitor/sessions/`. It holds the first 80 characters of your
   latest prompt, the session's working directory and the Claude process id, the session id,
   state and timestamps, the running tool's name, the terminal program name, where the
-  session runs (`entrypoint`), and the text of the last Claude Code notification (for
+  session runs (`entrypoint`), the descriptions of up to 20 recent background tasks (or the
+  first 60 characters of the command when it has none), and the text of the last Claude Code notification (for
   example a permission request). The files are not encrypted. Records are deleted when a
   session ends, or within 30 s once its process is gone.
 - **Logs:** the extension logs to the GNOME Shell journal with a `[csm]` prefix (errors,
   project folder names when a window can't be found; not prompts). The hook logs only when
   `CSM_DEBUG` is set or `~/.cache/claude-session-monitor/csm-hook.log` exists; it logs
   errors, not prompts.
-- **Reads:** to show titles and open Claude desktop sessions, the extension reads (never
-  writes) the desktop app's session index in `~/.config/Claude/claude-code-sessions/`.
+- **Reads:** to show titles and environment names and open Claude desktop sessions, the
+  extension reads (never writes) the desktop app's session index in
+  `~/.config/Claude/claude-code-sessions/` and its environments in
+  `~/.config/Claude/ccd-session-presets.json`.
 - **Removal:** `uninstall.sh` deletes `~/.cache/claude-session-monitor/`, including all
   session records and logs.
 
@@ -235,8 +261,11 @@ right away.
   stops counting when you click its row, use **Clear finished** or send it a prompt.
 - **Claude desktop app sessions:** mapping a CLI session to its desktop session relies on
   the desktop app's internal, undocumented files. If their format changes, the desktop title
-  disappears and the click falls back to focusing the window.
+  disappears, the row shows the project folder's name instead of the environment's, and the
+  click falls back to focusing the window.
 - **Sessions started before installing** appear after their next prompt.
+- **Background tasks** started before the hook was updated show as `Background command`
+  without a time; subagents started then are not listed.
 - **No Quit item:** a GNOME Shell extension can't quit; turn it off in the Extensions app.
   "Open at login" is not a setting either: an enabled extension always loads at login.
 - **Tooltips:** GNOME's top bar shows no tooltips; the summary the macOS app shows there is

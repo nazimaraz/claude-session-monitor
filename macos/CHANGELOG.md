@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A session whose turn ended on an API error, such as reaching the 5-hour usage limit, no
+  longer stays `working`. Claude Code sends `StopFailure` instead of `Stop` then; the hook
+  now handles it. The app updates its hook entries at the next launch.
+
 ## 1.3.1 — 2026-12-06
 
 ### Fixed

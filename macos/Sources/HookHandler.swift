@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 
 /// `ClaudeSessionMonitor --hook`: the Claude Code hook handler, run by Claude Code for every
-/// hook event (SessionStart, UserPromptSubmit, Stop, Notification, PreToolUse, PostToolUse,
+/// hook event (SessionStart, UserPromptSubmit, Stop, StopFailure, Notification, PreToolUse, PostToolUse,
 /// SessionEnd). Reads the hook JSON from stdin and keeps one record per session in
 /// `SessionStore.defaultDirectory/<session_id>.json`, which the menu bar app watches.
 ///
@@ -66,6 +66,12 @@ enum HookHandler {
             r["message"] = ""
             r["tool"] = ""
         case "Stop":
+            setState("idle")
+            r["tool"] = ""
+        case "StopFailure":
+            // Sent instead of Stop when an API error (usage limit, auth, server error…) ended
+            // the turn. A subagent's failure (agent_id set) doesn't end the session's turn.
+            if let agent = p["agent_id"] as? String, !agent.isEmpty { return }
             setState("idle")
             r["tool"] = ""
         case "Notification":

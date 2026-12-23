@@ -12,8 +12,8 @@
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
-export const EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'Notification',
-    'PreToolUse', 'PostToolUse', 'SessionEnd'];
+export const EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'Notification',
+    'PreToolUse', 'PostToolUse', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
 
 const MARKER = 'claude-session-monitor/csm-hook.sh';
 

@@ -17,7 +17,7 @@ HOOK="$HOOK_DIR/csm-hook.sh"
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 SETTINGS="$CLAUDE_DIR/settings.json"
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions/$UUID"
-EVENTS=(SessionStart UserPromptSubmit Stop Notification PreToolUse PostToolUse SessionEnd)
+EVENTS=(SessionStart UserPromptSubmit Stop StopFailure Notification PreToolUse PostToolUse SubagentStart SubagentStop SessionEnd)
 
 do_hooks=1 do_ext=1
 case ${1:-} in

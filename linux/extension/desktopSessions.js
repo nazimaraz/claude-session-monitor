@@ -1,26 +1,33 @@
 // Claude Session Monitor — maps Claude Code CLI session ids to sessions of the Claude desktop
 // app (Code tab), so a click can open that exact session with the app's
-// `claude://code/continue?session=local_…` link, and rows can show the session's title.
+// `claude://code/continue?session=local_…` link, and rows can show the session's title and the
+// environment it was started from.
 // Ported from the macOS app (macos/Sources/DesktopSessions.swift).
 //
 // The desktop app keeps one metadata file per session at
 // ~/.config/Claude/claude-code-sessions/<account>/<org>/local_<id>.json with `sessionId`
 // (local_…), `cliSessionId`, `title`, `isArchived`, `lastActivityAt` and `lastFocusedAt`
-// (ms since 1970: when the session was last opened in the app). These are internal,
-// undocumented files: if their format changes, lookups simply fail and the caller falls
-// back to focusing the terminal window.
+// (ms since 1970: when the session was last opened in the app). `startedFromEnvironmentId` is
+// the environment picked for the session; the names are in ~/.config/Claude/ccd-session-presets.json.
+// These are internal, undocumented files: if their format changes, lookups simply fail and the
+// caller falls back to focusing the terminal window and to the project folder's name.
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
+
+import {environmentNames} from './activity.js';
 
 const LOCAL_ID = /^local_[A-Za-z0-9-]{1,64}$/;
 const REFRESH_MIN_MS = 1000; // rescan at most once a second
 
 export class DesktopSessions {
     constructor() {
-        this._root = Gio.File.new_for_path(
-            GLib.build_filenamev([GLib.get_user_config_dir(), 'Claude', 'claude-code-sessions']));
+        const file = name => Gio.File.new_for_path(
+            GLib.build_filenamev([GLib.get_user_config_dir(), 'Claude', name]));
+        this._root = file('claude-code-sessions');
+        this._presets = file('ccd-session-presets.json');
         this._cache = new Map(); // path -> {mtime, entry}
+        this._environments = {mtime: null, names: new Map()}; // names: environment id -> name
         this._lastRefresh = 0;
     }
 
@@ -39,6 +46,13 @@ export class DesktopSessions {
                 best = entry;
         }
         return best;
+    }
+
+    /** The name of the environment the session was started from in the desktop app, or null:
+     * not a desktop session, no environment picked, or the environment was deleted since. */
+    environmentName(cliSessionId) {
+        const id = this.entry(cliSessionId)?.environmentId;
+        return id ? this._environments.names.get(id) ?? null : null;
     }
 
     /** The session the app shows now (or showed last): the one opened most recently. */
@@ -71,6 +85,7 @@ export class DesktopSessions {
         if (now - this._lastRefresh < REFRESH_MIN_MS)
             return;
         this._lastRefresh = now;
+        this._refreshEnvironments();
         const seen = new Set();
         for (const account of children(this._root, Gio.FileType.DIRECTORY)) {
             for (const org of children(account, Gio.FileType.DIRECTORY)) {
@@ -80,14 +95,8 @@ export class DesktopSessions {
                         continue;
                     const path = file.get_path();
                     seen.add(path);
-                    let mtime;
-                    try {
-                        mtime = file.query_info('time::modified', Gio.FileQueryInfoFlags.NONE, null)
-                            .get_attribute_uint64('time::modified');
-                    } catch {
-                        continue;
-                    }
-                    if (this._cache.get(path)?.mtime === mtime)
+                    const mtime = modified(file);
+                    if (mtime === null || this._cache.get(path)?.mtime === mtime)
                         continue;
                     this._cache.set(path, {mtime, entry: parse(file)});
                 }
@@ -98,6 +107,34 @@ export class DesktopSessions {
                 this._cache.delete(path);
         }
     }
+
+    _refreshEnvironments() {
+        const mtime = modified(this._presets);
+        if (mtime === this._environments.mtime)
+            return;
+        let names = new Map();
+        try {
+            names = environmentNames(readJson(this._presets));
+        } catch {
+            // missing or unreadable: rows show the project folder's name
+        }
+        this._environments = {mtime, names};
+    }
+}
+
+/** When the file last changed (µs since 1970), or null if it can't be read. */
+function modified(file) {
+    try {
+        const info = file.query_info('time::modified,time::modified-usec', Gio.FileQueryInfoFlags.NONE, null);
+        return info.get_attribute_uint64('time::modified') * 1e6 + info.get_attribute_uint32('time::modified-usec');
+    } catch {
+        return null;
+    }
+}
+
+function readJson(file) {
+    const [, bytes] = file.load_contents(null);
+    return JSON.parse(new TextDecoder().decode(bytes));
 }
 
 function children(dir, type) {
@@ -121,8 +158,7 @@ function children(dir, type) {
 
 function parse(file) {
     try {
-        const [, bytes] = file.load_contents(null);
-        const obj = JSON.parse(new TextDecoder().decode(bytes));
+        const obj = readJson(file);
         if (typeof obj?.sessionId !== 'string' || !LOCAL_ID.test(obj.sessionId))
             return null;
         const cliIds = new Set(['cliSessionId', 'lastAssistantCliSessionId']
@@ -132,6 +168,7 @@ function parse(file) {
         return {
             localId: obj.sessionId,
             title: typeof obj.title === 'string' && obj.title ? obj.title : null,
+            environmentId: typeof obj.startedFromEnvironmentId === 'string' ? obj.startedFromEnvironmentId : null,
             cliIds,
             isArchived: obj.isArchived === true,
             lastActivity: Number.isFinite(obj.lastActivityAt) ? obj.lastActivityAt : 0,

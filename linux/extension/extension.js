@@ -21,7 +21,7 @@ import {SessionStore} from './sessionStore.js';
 import {focusSessionWindow, findSessionWindow} from './windowFocus.js';
 import {
     activity, stateText, subtitle, sourceTag, readable, truncate, formatDuration, projectName,
-    turnStart, sortSessions,
+    turnStart, sortSessions, taskKind, inBackground, backgroundActivity, backgroundSince,
 } from './activity.js';
 import {panelIconPath} from './icons.js';
 import {colorHex, badgeHex, textOn, WORKING_HEX} from './colors.js';
@@ -32,6 +32,7 @@ import * as Hooks from './hookInstaller.js';
 const nowSec = () => Date.now() / 1000;
 const IDLE_GREY = '#9A9996';
 const SEEN_CHECK_S = 2;
+const MAX_TASK_LINES = 5;
 
 // St.BoxLayout:vertical is deprecated in GNOME 48 in favour of :orientation,
 // which does not exist on 46/47.
@@ -57,16 +58,20 @@ function hexParts(hex) {
 }
 
 // One menu row:
-//   ● project — title                         6m 12s  [APP]
+//   ● name — title                            6m 12s  [APP]
 //     running command · last prompt
+//     Agent  Review the parser                2m 05s      (one line per background task)
 const SessionRow = GObject.registerClass(
 class SessionRow extends PopupMenu.PopupBaseMenuItem {
-    _init(session, {title, tag, finished, look}) {
+    _init(session, {name: sessionName, title, tag, finished, look}) {
         super._init({style_class: 'csm-session-item'});
         this.session = session;
+        this._taskClocks = [];
+        const background = session.background ?? [];
         const stateColor = finished ? look.finished
             : session.state === 'waiting' ? look.waiting
                 : session.state === 'working' ? WORKING_HEX : null;
+        const stateTextColor = session.state === 'idle' && background.length > 0 ? WORKING_HEX : stateColor;
 
         const body = vbox({style_class: 'csm-session-box', x_expand: true});
         const header = new St.BoxLayout({style_class: 'csm-session-header', x_expand: true});
@@ -76,7 +81,7 @@ class SessionRow extends PopupMenu.PopupBaseMenuItem {
             y_align: Clutter.ActorAlign.CENTER,
         }));
         const names = new St.BoxLayout({x_expand: true, style_class: 'csm-names'});
-        const name = new St.Label({text: projectName(session), style_class: 'csm-project', y_align: Clutter.ActorAlign.CENTER});
+        const name = new St.Label({text: sessionName, style_class: 'csm-project', y_align: Clutter.ActorAlign.CENTER});
         names.add_child(name);
         if (title) {
             const titleLabel = new St.Label({text: ` — ${title}`, style_class: 'csm-title', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
@@ -97,7 +102,7 @@ class SessionRow extends PopupMenu.PopupBaseMenuItem {
         detail.add_child(new St.Label({
             text: stateText(session, finished),
             style_class: 'csm-state',
-            style: stateColor ? `color: ${stateColor};` : '',
+            style: stateTextColor ? `color: ${stateTextColor};` : '',
         }));
         const sub = subtitle(session);
         if (sub) {
@@ -107,13 +112,42 @@ class SessionRow extends PopupMenu.PopupBaseMenuItem {
         }
         body.add_child(detail);
 
+        for (const task of background.slice(0, MAX_TASK_LINES))
+            body.add_child(this._taskLine(task));
+        if (background.length > MAX_TASK_LINES) {
+            const more = new St.BoxLayout({style_class: 'csm-task', x_expand: true});
+            more.add_child(new St.Label({
+                text: `+${background.length - MAX_TASK_LINES} more in background`, style_class: 'csm-task-label',
+            }));
+            body.add_child(more);
+        }
+
         this.add_child(body);
         this.label_actor = name;
         this.refresh();
     }
 
+    _taskLine(task) {
+        const line = new St.BoxLayout({style_class: 'csm-task', x_expand: true});
+        line.add_child(new St.Label({text: taskKind(task), style_class: 'csm-task-kind', y_align: Clutter.ActorAlign.CENTER}));
+        const label = new St.Label({
+            text: task.label || (task.kind === 'agent' ? 'Subagent' : 'Background command'),
+            style_class: 'csm-task-label', x_expand: true, y_align: Clutter.ActorAlign.CENTER,
+        });
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        line.add_child(label);
+        if (task.started_at !== null) {
+            const clock = new St.Label({style_class: 'csm-task-elapsed', y_align: Clutter.ActorAlign.CENTER});
+            line.add_child(clock);
+            this._taskClocks.push([clock, task.started_at]);
+        }
+        return line;
+    }
+
     refresh() {
         this._elapsed.text = formatDuration(nowSec() - this.session.state_since);
+        for (const [clock, since] of this._taskClocks)
+            clock.text = formatDuration(nowSec() - since);
     }
 });
 
@@ -165,7 +199,7 @@ class Indicator extends PanelMenu.Button {
 
     /** @param {object[]} sessions  @param {Map<string, number>} finished  unseen finished sessions */
     update(sessions, finished) {
-        this._sessions = sortSessions(sessions);
+        this._sessions = sortSessions(sessions, x => this._ext.sessionName(x));
         this._finished = finished;
         this._updateButton();
         // Always keep the menu built: PopupMenu.open() does nothing while the menu is empty,
@@ -189,16 +223,22 @@ class Indicator extends PanelMenu.Button {
         const waiting = this._sessions.filter(x => x.state === 'waiting').length;
         const active = working.length + waiting;
         const finished = showBadges ? this._sessions.filter(x => this._finished.has(x.session_id)).length : 0;
+        const background = this._sessions.reduce((n, x) => n + (x.background?.length ?? 0), 0);
+        // idle sessions that still run background tasks: shown like working ones, after them
+        const busy = this._sessions.filter(inBackground);
         this.accessible_name = this._sessions.length === 0
             ? 'Claude Session Monitor — no sessions'
             : `Claude Session Monitor — ${waiting} waiting, ${working.length} working, ${this._sessions.length - active} idle` +
+              (background > 0 ? `, ${background} background task${background === 1 ? '' : 's'}` : '') +
               (finished > 0 ? ` (${finished} finished since you last looked)` : '');
 
         // A waiting session keeps the tinted icon so it stands out; otherwise show what the most
         // recently started working session is doing.
-        if (s.get_boolean('show-activity') && waiting === 0 && working.length > 0) {
-            this._lead = working.reduce((a, b) => (turnStart(b) > turnStart(a) ? b : a));
-            this._otherActive = active - 1;
+        if (s.get_boolean('show-activity') && waiting === 0 && working.length + busy.length > 0) {
+            this._lead = working.length > 0
+                ? working.reduce((a, b) => (turnStart(b) > turnStart(a) ? b : a))
+                : busy.reduce((a, b) => (backgroundSince(b) > backgroundSince(a) ? b : a));
+            this._otherActive = active + busy.length - 1;
             this._finishedCount = finished;
             this._icon.visible = false;
             this._count.visible = false;
@@ -216,23 +256,23 @@ class Indicator extends PanelMenu.Button {
         this._activity.visible = false;
 
         this._icon.visible = true;
-        this._icon.gicon = Gio.icon_new_for_string(panelIconPath(this._ext.path, s.get_string('panel-icon'), active > 0));
+        this._icon.gicon = Gio.icon_new_for_string(panelIconPath(this._ext.path, s.get_string('panel-icon'), active + busy.length > 0));
         this._icon.style = waiting > 0 ? `color: ${look.waiting};` : '';
         if (showBadges) {
             // plain count of working sessions, then a colored pill each for waiting and finished
-            this._count.text = working.length > 0 ? String(working.length) : '';
+            this._count.text = working.length + busy.length > 0 ? String(working.length + busy.length) : '';
             this._count.style = '';
             this._setPill(this._waitingPill, waiting, look.waiting);
             this._setPill(this._finishedPill, finished, look.finished);
         } else {
-            this._count.text = active > 0 ? String(active) : '';
+            this._count.text = active + busy.length > 0 ? String(active + busy.length) : '';
             this._count.style = waiting > 0 ? `color: ${look.waiting};` : '';
             this._waitingPill.visible = false;
             this._finishedPill.visible = false;
         }
         this._count.visible = this._count.text !== '';
-        // dimmed when nothing is working, waiting or newly finished
-        this.opacity = active === 0 && finished === 0 ? 110 : 255;
+        // dimmed when nothing is working, waiting, running in the background or newly finished
+        this.opacity = active === 0 && finished === 0 && background === 0 ? 110 : 255;
     }
 
     _setPill(pill, count, hex) {
@@ -292,14 +332,15 @@ class Indicator extends PanelMenu.Button {
         }
     }
 
-    /** "Running command  18m 43s  +2" */
+    /** "Running command  18m 43s  +2", "Background command  1m 21s" */
     _renderActivity() {
         const lead = this._lead;
         if (!lead)
             return;
-        let text = activity(lead);
+        const bg = inBackground(lead);
+        let text = bg ? backgroundActivity(lead) : activity(lead);
         if (this._settings.get_boolean('show-activity-time'))
-            text += `  ${formatDuration(nowSec() - turnStart(lead))}`;
+            text += `  ${formatDuration(nowSec() - (bg ? backgroundSince(lead) : turnStart(lead)))}`;
         if (this._otherActive > 0)
             text += `  +${this._otherActive}`;
         if (this._activity.text !== text)
@@ -334,6 +375,7 @@ class Indicator extends PanelMenu.Button {
             : this._sessions.slice(0, Math.max(1, s.get_int('max-sessions')));
         for (const session of shown) {
             const row = new SessionRow(session, {
+                name: this._ext.sessionName(session),
                 title: this._ext.desktopTitle(session),
                 tag: this._ext.surface(session),
                 finished: this._isFinished(session),
@@ -484,6 +526,11 @@ export default class ClaudeSessionMonitorExtension extends Extension {
 
     // --- desktop app / terminals ------------------------------------------------------------
 
+    /** The environment the desktop app started the session from, else the project folder's name. */
+    sessionName(session) {
+        return projectName(session, this._desktop?.environmentName(session.session_id));
+    }
+
     desktopTitle(session) {
         return this._desktop?.entry(session.session_id)?.title ?? null;
     }
@@ -575,8 +622,9 @@ export default class ClaudeSessionMonitorExtension extends Extension {
         if (!initial) {
             const now = nowSec();
             for (const session of next.values()) {
-                if (session.state === 'idle' && prev.get(session.session_id)?.state === 'working' &&
-                    !this._isOnScreen(session))
+                // the user stopped an interrupted turn themselves: not "finished"
+                if (session.state === 'idle' && !session.interrupted &&
+                    prev.get(session.session_id)?.state === 'working' && !this._isOnScreen(session))
                     this._finished.set(session.session_id, now);
             }
             this._handleTransitions(prev, next);
@@ -600,13 +648,13 @@ export default class ClaudeSessionMonitorExtension extends Extension {
             if (!before || before.state === session.state)
                 continue;
             if (session.state === 'waiting') {
-                this._notify(session, `${projectName(session)}: needs your input`,
+                this._notify(session, `${this.sessionName(session)}: needs your input`,
                     session.message || readable(session.last_prompt));
-            } else if (before.state === 'working' && session.state === 'idle') {
+            } else if (before.state === 'working' && session.state === 'idle' && !session.interrupted) {
                 const took = session.state_since - (session.turn_started_at ?? before.state_since);
                 if (took < this.settings.get_int('min-notify-duration'))
                     continue;
-                this._notify(session, `${projectName(session)}: finished in ${formatDuration(took)}`,
+                this._notify(session, `${this.sessionName(session)}: finished in ${formatDuration(took)}`,
                     readable(session.last_prompt));
             }
         }
