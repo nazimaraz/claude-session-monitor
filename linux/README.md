@@ -105,10 +105,11 @@ script directory, the extension and the session cache.
     custom one). With animations turned off in GNOME's accessibility settings, it holds one
     frame and only the clock ticks.
 - **Menu:** lists live sessions, waiting first, then working, then idle. Each row shows:
-  - first line: the project folder name (for the desktop app, the name of the environment
-    the session was started from, if any, and the session title), then
+  - first line: the project folder name, then
     the time in the current state (ticks every second while the menu is open) and an **APP**
-    or **CLI** tag at the right edge: the Claude desktop app, or a terminal/editor,
+    or **CLI** tag at the right edge: the Claude desktop app, or a terminal/editor. A
+    desktop app session shows the name of the environment it was started from instead of
+    the folder (`This computer` if you picked neither), and its title,
   - second line: what it is doing (`waiting`, `running command`, `editing`, `finished`,
     `idle`…), then the last prompt, or the permission message while waiting. An idle
     session that still has work running in the background says `in background` (green),

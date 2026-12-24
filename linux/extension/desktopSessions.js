@@ -9,13 +9,14 @@
 // (local_…), `cliSessionId`, `title`, `isArchived`, `lastActivityAt` and `lastFocusedAt`
 // (ms since 1970: when the session was last opened in the app). `startedFromEnvironmentId` is
 // the environment picked for the session; the names are in ~/.config/Claude/ccd-session-presets.json.
+// Without one, `envScopeId` is `builtin_local`: "This computer".
 // These are internal, undocumented files: if their format changes, lookups simply fail and the
 // caller falls back to focusing the terminal window and to the project folder's name.
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
-import {environmentNames} from './activity.js';
+import {environmentId, environmentNames} from './activity.js';
 
 const LOCAL_ID = /^local_[A-Za-z0-9-]{1,64}$/;
 const REFRESH_MIN_MS = 1000; // rescan at most once a second
@@ -27,7 +28,7 @@ export class DesktopSessions {
         this._root = file('claude-code-sessions');
         this._presets = file('ccd-session-presets.json');
         this._cache = new Map(); // path -> {mtime, entry}
-        this._environments = {mtime: null, names: new Map()}; // names: environment id -> name
+        this._environments = {mtime: null, names: environmentNames(null)}; // names: environment id -> name
         this._lastRefresh = 0;
     }
 
@@ -49,7 +50,7 @@ export class DesktopSessions {
     }
 
     /** The name of the environment the session was started from in the desktop app, or null:
-     * not a desktop session, no environment picked, or the environment was deleted since. */
+     * not a desktop session, only a folder picked, or the environment was deleted since. */
     environmentName(cliSessionId) {
         const id = this.entry(cliSessionId)?.environmentId;
         return id ? this._environments.names.get(id) ?? null : null;
@@ -112,7 +113,7 @@ export class DesktopSessions {
         const mtime = modified(this._presets);
         if (mtime === this._environments.mtime)
             return;
-        let names = new Map();
+        let names = environmentNames(null);
         try {
             names = environmentNames(readJson(this._presets));
         } catch {
@@ -168,7 +169,7 @@ function parse(file) {
         return {
             localId: obj.sessionId,
             title: typeof obj.title === 'string' && obj.title ? obj.title : null,
-            environmentId: typeof obj.startedFromEnvironmentId === 'string' ? obj.startedFromEnvironmentId : null,
+            environmentId: environmentId(obj),
             cliIds,
             isArchived: obj.isArchived === true,
             lastActivity: Number.isFinite(obj.lastActivityAt) ? obj.lastActivityAt : 0,

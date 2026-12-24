@@ -79,8 +79,10 @@ versions before the formats were shared wrote epoch seconds; the extension still
 - **Name:** the project folder's name. *(Linux only so far)* a Claude desktop session started
   from an environment is called after the environment instead, in the menu and in
   notifications: the session file's `startedFromEnvironmentId`, looked up in the desktop app's
-  `ccd-session-presets.json` (`byAccount.<account>.presets[]`, `id` and `name`). No
-  environment, or one deleted since: the folder's name.
+  `ccd-session-presets.json` (`byAccount.<account>.presets[]`, `id` and `name`). One
+  started with neither an environment nor a folder (`envScopeId` is `builtin_local` and `cwd`
+  is under `…/scratch-workspaces/`) is called `This computer`, as in the app. Only a folder
+  picked, or an environment deleted since: the folder's name.
 - **Liveness:** records whose `pid` is gone (or ≤ 1) are hidden at once; every 30 s they are
   deleted, and so are unreadable records older than a day.
 - **Activity:** while a session works and none waits, show an animation and the newest

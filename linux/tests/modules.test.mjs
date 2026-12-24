@@ -1,4 +1,4 @@
-import {toolLabel, stateText, subtitle, readable, formatDuration, projectName, environmentNames, sortSessions, truncate, taskIdFromOutput, taskKind, backgroundTasks, inBackground, backgroundActivity, backgroundSince, interruptedAt, withInterruption} from './activity.mjs';
+import {toolLabel, stateText, subtitle, readable, formatDuration, projectName, environmentId, environmentNames, sortSessions, truncate, taskIdFromOutput, taskKind, backgroundTasks, inBackground, backgroundActivity, backgroundSince, interruptedAt, withInterruption} from './activity.mjs';
 import {colorHex, badgeHex, textOn, BADGE_COLORS, COLORS} from './colors.mjs';
 import {panelIconPath, PANEL_ICONS} from './icons.mjs';
 import {ANIMATIONS, animationInfo, drawFrame} from './animations.mjs';
@@ -16,8 +16,14 @@ eq(projectName({cwd: '/a/b/'}), 'b'); eq(projectName({cwd: ''}), '(unknown)');
 eq(projectName({cwd: '/a/b'}, 'My Env'), 'My Env'); eq(projectName({cwd: '/a/b'}, null), 'b');
 eq([...environmentNames({byAccount: {
   a1: {presets: [{id: 'e1', name: ' My Env ', target: {cwd: '/a/b'}}, {id: 'e2', name: ''}, {name: 'no id'}, null], builtIns: {local: {}}},
-  a2: {presets: [{id: 'e3', name: 'Other'}]}, a3: {}, a4: null}})], [['e1', 'My Env'], ['e3', 'Other']], 'environments');
-for (const bad of [null, {}, [], 'x', {byAccount: null}, {byAccount: {a: {presets: 'x'}}}]) eq(environmentNames(bad).size, 0, 'bad presets');
+  a2: {presets: [{id: 'e3', name: 'Other'}]}, a3: {}, a4: null}})], [['builtin_local', 'This computer'], ['e1', 'My Env'], ['e3', 'Other']], 'environments');
+for (const bad of [null, {}, [], 'x', {byAccount: null}, {byAccount: {a: {presets: 'x'}}}]) eq([...environmentNames(bad).keys()], ['builtin_local'], 'bad presets');
+// no environment and no folder picked: "This computer"; a picked folder keeps its name
+const scratch = '/h/.config/Claude/scratch-workspaces/a/o/scratch-2026-12-24-93ae6d';
+eq(environmentId({cwd: scratch, envScopeId: 'builtin_local', startedFromEnvironmentId: null}), 'builtin_local');
+eq(environmentId({cwd: scratch, envScopeId: 'e1', startedFromEnvironmentId: 'e1'}), 'e1');
+eq(environmentId({cwd: '/h/api', envScopeId: 'builtin_local', startedFromEnvironmentId: null}), null);
+eq(environmentId({cwd: scratch}), null); eq(environmentId({}), null);
 eq(truncate('abcdef', 4), 'abc…');
 const S = (id, state, since) => ({session_id: id, cwd: '/' + id, state, state_since: since});
 eq(sortSessions([S('i1','idle',1), S('w1','working',5), S('i2','idle',9), S('w2','working',2), S('q','waiting',3)]).map(s=>s.session_id),

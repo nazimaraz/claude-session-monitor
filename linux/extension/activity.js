@@ -193,12 +193,28 @@ export function withInterruption(session, interruptMs) {
         message: '', interrupted: true};
 }
 
+/** The desktop app's built-in environment, which its presets file doesn't name. */
+export const THIS_COMPUTER = {id: 'builtin_local', name: 'This computer'};
+
 /**
- * Environment id -> name, from the Claude desktop app's parsed ccd-session-presets.json
- * (`byAccount.<account>.presets[]`). Anything unexpected in it is skipped.
+ * The id of the environment a desktop session is called after, from its parsed session file:
+ * the one it was started from, or "This computer" when no environment and no folder were
+ * picked (it then runs in a generated `…/scratch-workspaces/…/scratch-<date>-<hex>` folder,
+ * whose name says nothing). null: the project folder's name is the better one.
+ */
+export function environmentId(file) {
+    if (typeof file.startedFromEnvironmentId === 'string')
+        return file.startedFromEnvironmentId;
+    const scratch = typeof file.cwd === 'string' && file.cwd.includes('/scratch-workspaces/');
+    return scratch && file.envScopeId === THIS_COMPUTER.id ? THIS_COMPUTER.id : null;
+}
+
+/**
+ * Environment id -> name: the built-in one, and those in the Claude desktop app's parsed
+ * ccd-session-presets.json (`byAccount.<account>.presets[]`). Anything unexpected is skipped.
  */
 export function environmentNames(presets) {
-    const names = new Map();
+    const names = new Map([[THIS_COMPUTER.id, THIS_COMPUTER.name]]);
     for (const account of Object.values(presets?.byAccount ?? {})) {
         for (const preset of Array.isArray(account?.presets) ? account.presets : []) {
             const name = typeof preset?.name === 'string' ? preset.name.trim() : '';
