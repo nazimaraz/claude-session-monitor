@@ -154,6 +154,18 @@ jobs:
           printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"ci1","prompt":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}' | CSM_DATA_DIR="$T/data" "$HOOK"
           printf '%s' '{"hook_event_name":"SubagentStop","session_id":"ci1","agent_id":"a1"}' | CSM_DATA_DIR="$T/data" "$HOOK"
           jq -e '.last_prompt == "hi" and (has("tasks") | not)' "$T/data/ci1.json"
+          # hooks running at the same time don't overwrite each other's changes
+          for event in SubagentStart SubagentStop; do
+            for a in p1 p2 p3 p4 p5 p6; do
+              printf '%s' "{\"hook_event_name\":\"$event\",\"session_id\":\"ci1\",\"agent_id\":\"$a\",\"agent_type\":\"Explore\"}" | CSM_DATA_DIR="$T/data" "$HOOK" &
+            done
+            wait
+            if [ "$event" = SubagentStart ]; then
+              jq -e '(.tasks | keys) == ["p1", "p2", "p3", "p4", "p5", "p6"]' "$T/data/ci1.json"
+            else
+              jq -e 'has("tasks") | not' "$T/data/ci1.json"
+            fi
+          done
           printf 'not json' | CSM_DATA_DIR="$T/data" "$HOOK"
           printf '%s' '{"hook_event_name":"SessionEnd","session_id":"ci1"}' | CSM_DATA_DIR="$T/data" "$HOOK"
           test ! -e "$T/data/ci1.json"

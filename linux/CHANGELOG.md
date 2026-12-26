@@ -29,6 +29,9 @@ The macOS app has its own [CHANGELOG](../macos/CHANGELOG.md). Linux releases are
   `working`. Claude Code sends no hook event for that, so the extension reads the end of the
   session's transcript, whose path the hook now records. An interrupted turn shows as idle
   and doesn't notify as finished.
+- Hooks that run at the same time, such as for subagents started together, no longer
+  overwrite each other's changes to the session record. Subagents could be missing from the
+  background work, or stay listed after they ended.
 
 ## 1.0.0 — 2026-12-07
 

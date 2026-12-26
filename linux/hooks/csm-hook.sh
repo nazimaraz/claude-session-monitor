@@ -52,6 +52,16 @@ find_claude_pid() {
     echo "${fallback:-$PPID}"
 }
 
+# Claude Code runs hooks at the same time, e.g. for subagents started together: one at a time
+# from here, so none overwrites another's change. The lock is on the folder itself (no extra
+# file in it) and is released when the hook exits. Best effort: without flock (util-linux), or
+# when the lock isn't free within 2 s (the hook timeout is 5 s), carry on without it.
+lock_sessions() {
+    command -v flock >/dev/null || return 0
+    exec 9<"$CSM_DIR" || return 0
+    flock -w 2 9 || echo "csm-hook: no lock on $CSM_DIR, continuing without it" >&2
+}
+
 main() {
     command -v jq >/dev/null || return 0
 
@@ -67,6 +77,8 @@ main() {
 
     case $event in
         SessionEnd)
+            [[ -d $CSM_DIR ]] || return 0
+            lock_sessions
             rm -f -- "$file"
             return 0 ;;
         SessionStart|UserPromptSubmit|Stop|StopFailure|Notification|PreToolUse|PostToolUse) ;;
@@ -76,11 +88,11 @@ main() {
 
     [[ -d $CSM_DIR ]] || mkdir -p "$CSM_DIR" || return 0
 
-    local old="" pid
-    [[ -f $file ]] && old=$(<"$file")
+    local old="" pid tmp
     pid=$(find_claude_pid)
 
-    local tmp
+    lock_sessions
+    [[ -f $file ]] && old=$(<"$file")
     tmp=$(mktemp "$CSM_DIR/.tmp.XXXXXX") || return 0
     if jq -c --arg oldraw "$old" --argjson pid "${pid:-0}" \
              --arg entrypoint "${CLAUDE_CODE_ENTRYPOINT:-}" --arg term "${TERM_PROGRAM:-}" '

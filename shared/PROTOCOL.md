@@ -20,6 +20,8 @@ and both implementations in the same change.
 - Accept only `session_id` matching `^[A-Za-z0-9_-]+$` (it becomes a file name).
 - Write records atomically (temp file in the same directory, then rename). Keep fields you
   don't know.
+- Claude Code runs hooks at the same time: hold an exclusive `flock` on the sessions folder
+  itself from reading a record to renaming or deleting it. No lock: carry on without it.
 - Find the Claude Code process by walking up the parent-process chain; store it as `pid`.
 - Log only when `CSM_DEBUG` is set or `csm-hook.log` exists next to the sessions folder.
 - Install by merging entries into `settings.json` (`$CLAUDE_CONFIG_DIR` or `~/.claude`):
