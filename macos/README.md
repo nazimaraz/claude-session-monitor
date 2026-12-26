@@ -121,25 +121,32 @@ The `settings.json.csm-backup-*` backups are kept.
     It doesn't count if it was on screen when it finished.
 
   Both colors can be changed in Preferences, and **Show counts in the menu bar** turns the
-  colored counts off (the number then counts working and waiting sessions). The icon is
-  dimmed when nothing is running or newly finished. **Menu bar icon** in Preferences picks
-  the symbol.
+  colored counts off (the number then counts working and waiting sessions). Sessions that
+  only run background work count as working here. The icon is dimmed when nothing is running
+  (in the foreground or the background) or newly finished. **Menu bar icon** in Preferences
+  picks the symbol.
   - While a session works, a small walking robot replaces the icon, followed by what the
     session is doing and how long the turn has run (`Running command  18m 43s`), `+N` for
     the other working sessions, and the blue finished count. The most recently started turn
-    is shown. While any session is waiting, the orange icon comes back instead. Turn this
-    off with **Show activity in the menu bar** in Preferences, or hide only the time with
+    is shown. When no session works but one still runs work in the background, it shows that
+    instead (`Background command  1m 21s`, `3 background tasks  6m 55s`: since the oldest
+    task started), and `+N` counts those sessions too. While any session is waiting, the
+    orange icon comes back instead. Turn this off with **Show activity in the menu bar** in Preferences, or hide only the time with
     **Show how long the turn has run**. **Animation** picks the style: Robot, Claude mascot, Bouncing dots,
     Equalizer, Spinner, Pulse or Sparkle; **Animation color** paints it (menu bar
     black/white by default, the accent color, Claude orange, a system color or a custom one).
 - **Menu:** lists live sessions, waiting first, then working, then idle. Each row shows:
-  - first line: the project folder name (and, for the desktop app, the session title), then
-    the time in the current state (ticks every second while the menu is open) and an **APP**
-    or **CLI** tag at the right edge: the Claude desktop app, or a terminal/editor (VS Code
-    and other editors count as CLI),
+  - first line: the project folder name, then the time in the current state (ticks every
+    second while the menu is open) and an **APP** or **CLI** tag at the right edge: the
+    Claude desktop app, or a terminal/editor (VS Code and other editors count as CLI). A
+    desktop app session shows the name of the environment it was started from instead of
+    the folder (`This computer` if you picked neither), and its title,
   - second line: what it is doing (`waiting`, `running command`, `editing`, `finished`,
-    `idle`…), then
-    the last prompt, or the permission message while waiting.
+    `idle`…), then the last prompt, or the permission message while waiting. An idle
+    session that still has work running in the background says `in background` (green),
+  - then one line per background task: background commands (`run_in_background`),
+    monitors and subagents, each with its description and how long it has run (up to five,
+    then `+N more in background`).
 - **Clicking a row** (or a notification) opens that session:
   - **Sessions in the Claude desktop app (Code tab):** opens that exact session through the
     app's `claude://code/continue?session=local_…` link. The row also shows the desktop
@@ -153,10 +160,10 @@ The `settings.json.csm-backup-*` backups are kept.
 
 ### Notifications
 
-- `<project>: finished in 6m 12s` when a session goes working → idle, if the turn took at
+- `<name>: finished in 6m 12s` when a session goes working → idle, if the turn took at
   least `minWorkingSeconds`. The body is the last prompt.
-- `<project>: needs your input` when a session goes to waiting. The body is the permission
-  message.
+- `<name>: needs your input` when a session goes to waiting. The body is the permission
+  message. The name is the same as in the menu.
 
 Neither is sent while the session's terminal (or the Claude app) is the frontmost app,
 unless `notifyOnlyWhenUnfocused` is off. A newer notification for a session replaces the
@@ -201,24 +208,38 @@ Claude Code ──hook (stdin JSON)──▶ ClaudeSessionMonitor --hook ──a
 
 | Hook | Effect |
 |---|---|
-| every event | `entrypoint` from `CLAUDE_CODE_ENTRYPOINT` (`cli`, `claude-desktop`, `vscode`…), when Claude Code sets it |
+| every event | `entrypoint` from `CLAUDE_CODE_ENTRYPOINT` (`cli`, `claude-desktop`, `vscode`…), when Claude Code sets it; `transcript_path` |
 | `SessionStart` | create the record (`state: idle`), or refresh `pid`/`cwd` on resume/compact |
 | `UserPromptSubmit` | `state: working`, `last_prompt` (80 chars), `turn_started_at`; clears `message` and `tool` |
 | `Stop` | `state: idle`; clears `tool` |
-| `StopFailure` | sent instead of `Stop` when an API error (usage limit, auth, server error…) ended the turn: `state: idle`, like `Stop`. A subagent's failure changes nothing |
+| `StopFailure` | sent instead of `Stop` when an API error (usage limit, auth, server error…) ended the turn: `state: idle`, like `Stop`. From a subagent: removes it from `tasks` |
 | `Notification` | `state: waiting` and `message`. Ignores `idle_prompt`, the ~60 s "waiting for your input" nudge, so idle sessions don't all turn "waiting", and `auth_success`. |
 | `PreToolUse` | `tool`: the tool about to run (shown as "Running command", "Editing"…). Also `waiting → working`, and creates a `working` record if there is none. An idle session stays idle. |
-| `PostToolUse` | clears `tool`. Also `waiting → working`: a tool ran, so the permission prompt was answered. If there is no record yet, it creates one as `working`. |
+| `PostToolUse` | clears `tool`. Also `waiting → working`: a tool ran, so the permission prompt was answered. If there is no record yet, it creates one as `working`. A background command, monitor or subagent the tool started goes into `tasks` with its description; `TaskStop` removes one. |
+| `SubagentStart` / `SubagentStop` | add / remove the subagent in `tasks` |
 | `SessionEnd` | delete the record |
 
 The hook is the app's own executable run with `--hook`: it handles the event and exits
 without starting the menu bar app (about 15 ms). It always exits 0 and prints nothing. That
 matters because `UserPromptSubmit` stdout would otherwise be added to Claude's context. It
-finds the Claude process by walking up the parent-process chain.
+finds the Claude process by walking up the parent-process chain. Hooks that run at the same
+time (subagents started together) take turns through a lock on the sessions folder.
 
 Every 30 s the app deletes records whose `pid` no longer exists. This catches sessions in a
 terminal that was closed without `SessionEnd` firing. Records with a dead pid are hidden
 right away.
+
+A background command ends without any hook event (its notification often reaches Claude in
+the middle of a turn), so every 3 s the app looks at the Claude process's children instead:
+Claude Code runs each background command and monitor as a child process whose stdout is
+`/private/tmp/claude-<uid>/<project>/<session_id>/tasks/<task_id>.output`. Those still
+running are listed, named from `tasks`; subagents are listed from `SubagentStart` until
+`SubagentStop`.
+
+Interrupting a turn (Esc, or the stop button in the Claude app) sends no hook event either,
+so every 3 s the app also reads the end of each working session's transcript (the hook stores
+its `transcript_path`). When the last message is Claude Code's `[Request interrupted by
+user]`, the session shows as idle, without a "finished" notification.
 
 ### Platform details
 
@@ -245,14 +266,19 @@ right away.
   "message": "",
   "tool": "Bash",
   "term_program": "iTerm.app",
-  "entrypoint": "cli"
+  "entrypoint": "cli",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-Projects-api/6f1c….jsonl",
+  "tasks": {
+    "b6bi7xa8s": {"kind": "command", "label": "Run the e2e suite", "started_at": "2026-12-02T09:52:01Z"}
+  }
 }
 ```
 
 `state` is one of `idle`, `working` or `waiting`. `tool` is the Claude Code tool name while
 one runs, otherwise empty. `entrypoint` is empty when Claude Code doesn't set
-`CLAUDE_CODE_ENTRYPOINT`. `turn_started_at` is `null` until the first prompt. All timestamps
-are ISO-8601 UTC. The hook keeps fields it doesn't know.
+`CLAUDE_CODE_ENTRYPOINT`. `turn_started_at` is `null` until the first prompt. `tasks` (absent
+when empty) keeps the 20 newest background tasks the hook saw start. All timestamps are
+ISO-8601 UTC. The hook keeps fields it doesn't know.
 
 ## Privacy
 
@@ -264,8 +290,10 @@ are ISO-8601 UTC. The hook keeps fields it doesn't know.
   - the first 80 characters of your latest prompt,
   - the session's working directory and the Claude process id,
   - the session id, state and timestamps, the running tool's name, the terminal program
-    name, where the session runs (`entrypoint`), and the text of the last Claude Code
-    notification (for example a permission request).
+    name, where the session runs (`entrypoint`), the path of its transcript, the descriptions
+    of up to 20 recent background tasks (or the first 60 characters of the command when it
+    has none), and the text of the last Claude Code notification (for example a permission
+    request).
 
   The files are not encrypted. Records are deleted when a session ends, or within 30 s once
   its process is gone.
@@ -274,8 +302,12 @@ are ISO-8601 UTC. The hook keeps fields it doesn't know.
   `~/.cache/claude-session-monitor/app.log`. The hook logs only when `CSM_DEBUG` is set or
   `~/.cache/claude-session-monitor/csm-hook.log` exists (see [Debugging](#debugging)); it
   logs event names and session ids, not prompts.
-- **Reads:** to open Claude desktop sessions, the app reads (never writes) the desktop app's
-  session index in `~/Library/Application Support/Claude/claude-code-sessions/`.
+- **Reads:** to show titles and environment names and open Claude desktop sessions, the app
+  reads (never writes) the desktop app's session index in
+  `~/Library/Application Support/Claude/claude-code-sessions/` and its environments in
+  `~/Library/Application Support/Claude/ccd-session-presets.json`. To notice an interrupted
+  turn, it reads the last 64 KB of a working or waiting session's transcript; nothing from it
+  is stored.
 - **Removal:** `uninstall.sh` deletes `~/.cache/claude-session-monitor/`, including all
   session records and logs.
 
@@ -291,8 +323,10 @@ are ISO-8601 UTC. The hook keeps fields it doesn't know.
 - **Claude desktop app sessions:** mapping a CLI session to its desktop session relies on
   the desktop app's internal, undocumented files in
   `~/Library/Application Support/Claude/claude-code-sessions/`. If their format changes, the
-  desktop title disappears and the click falls back to focusing the app that owns the
-  process.
+  desktop title disappears, the row shows the project folder's name instead of the
+  environment's, and the click falls back to focusing the app that owns the process.
+- **Background tasks** started before the hook was updated show as `Background command`
+  without a time; subagents started then are not listed.
 - **Sessions started before installing** appear after their next prompt. Claude Code reads
   the hook list when a turn starts, so a session in the middle of a long turn keeps running
   without the hooks until that turn ends.
@@ -412,9 +446,11 @@ macos/
     HookInstaller.swift          adds/removes our entries in settings.json; first-launch prompt
     AppPlacement.swift           move-to-Applications on first launch; open at login
     AppDelegate.swift            wiring, state-transition → notification logic, teardown
-    SessionStore.swift           kqueue directory watch, decoding, 30 s pruning
+    SessionStore.swift           kqueue directory watch, decoding, 30 s pruning, 3 s re-check
+    BackgroundTasks.swift        which background commands, monitors and subagents still run
+    Transcript.swift             turns the user interrupted, from the end of the transcript
     StatusController.swift       NSStatusItem, badge, menu, menu bar activity, 1 s ticker while open
-    SessionRowView.swift         one menu row (custom view: time and APP/CLI tag at the right edge)
+    SessionRowView.swift         one menu row (custom view: time, APP/CLI tag, background tasks)
     ActivitySprite.swift         menu bar animations and their colors
     MenuBarBadge.swift           colored waiting / finished counts in the menu bar
     DesktopSessions.swift        maps sessions to the Claude desktop app's own session files

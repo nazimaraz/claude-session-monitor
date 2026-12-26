@@ -3,9 +3,8 @@ import Darwin
 import Foundation
 
 /// `ClaudeSessionMonitor --hook`: the Claude Code hook handler, run by Claude Code for every
-/// hook event (SessionStart, UserPromptSubmit, Stop, StopFailure, Notification, PreToolUse, PostToolUse,
-/// SessionEnd). Reads the hook JSON from stdin and keeps one record per session in
-/// `SessionStore.defaultDirectory/<session_id>.json`, which the menu bar app watches.
+/// hook event (`HookInstaller.events`). Reads the hook JSON from stdin and keeps one record per
+/// session in `SessionStore.defaultDirectory/<session_id>.json`, which the menu bar app watches.
 ///
 /// Rules: be fast, never block, never print to stdout (UserPromptSubmit stdout is added to
 /// Claude's context) or stderr, never fail loudly — always exit 0. Unknown record fields are
@@ -35,10 +34,27 @@ enum HookHandler {
         let nmsg = oneLine(p["message"] as? String ?? "")
         log("\(event) sid=\(sid) ntype=\(ntype)")
 
+        // Claude Code runs hooks at the same time, e.g. for subagents started together: one at a
+        // time from here, so none overwrites another's change. Released when the process exits.
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let lock = open(directory.path, O_RDONLY | O_CLOEXEC)
+        defer { if lock >= 0 { close(lock) } }
+        if lock >= 0 { _ = flock(lock, LOCK_EX) }
+
         let existing = read(file)
         var r = existing ?? newRecord(sid: sid, cwd: cwd, now: now)
         if let ep = ProcessInfo.processInfo.environment["CLAUDE_CODE_ENTRYPOINT"], !ep.isEmpty {
             r["entrypoint"] = ep
+        }
+        // the app reads its end to see a turn the user interrupted (no hook event for that)
+        if let transcript = p["transcript_path"] as? String, !transcript.isEmpty {
+            r["transcript_path"] = transcript
+        }
+        var tasks = r["tasks"] as? [String: Any] ?? [:]
+        let agent = p["agent_id"] as? String ?? ""
+
+        func addTask(_ id: String, kind: BackgroundTask.Kind, label: String) {
+            tasks[id] = ["kind": kind.rawValue, "label": label, "started_at": now]
         }
 
         func setState(_ state: String, message: String = "") {
@@ -47,6 +63,27 @@ enum HookHandler {
                 r["state_since"] = now
             }
             r["message"] = message
+        }
+
+        /// Background work a tool started or stopped. Commands and monitors are processes (the
+        /// app checks they still run); subagents last until SubagentStop.
+        func trackBackgroundWork() {
+            let input = p["tool_input"] as? [String: Any] ?? [:]
+            let response = p["tool_response"] as? [String: Any] ?? [:]
+            func id(_ key: String) -> String? { (response[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            let texts = ["description", "command"].compactMap { input[$0] as? String }
+            let label = shorten(texts.first { !$0.isEmpty } ?? "", to: 60)
+
+            if let command = id("backgroundTaskId") {
+                addTask(command, kind: .command, label: label)
+            } else if p["tool_name"] as? String == "Monitor", let monitor = id("taskId") {
+                addTask(monitor, kind: .monitor, label: label)
+            } else if let agent = id("agentId"), var task = tasks[agent] as? [String: Any] {
+                task["label"] = label
+                tasks[agent] = task
+            } else if let stopped = id("task_id") {   // TaskStop
+                tasks[stopped] = nil
+            }
         }
 
         switch event {
@@ -62,7 +99,11 @@ enum HookHandler {
             // Claude Code also submits messages of its own as prompts, e.g. a background task's
             // `<task-notification>…`: keep the user's last prompt instead of showing that markup.
             let prompt = p["prompt"] as? String ?? ""
-            if !isInjected(prompt) { r["last_prompt"] = shortPrompt(prompt) }
+            if !isInjected(prompt) {
+                r["last_prompt"] = shorten(prompt, to: 80)
+            } else if let ended = endedTask(in: prompt) {
+                tasks[ended] = nil
+            }
             r["message"] = ""
             r["tool"] = ""
         case "Stop":
@@ -70,10 +111,14 @@ enum HookHandler {
             r["tool"] = ""
         case "StopFailure":
             // Sent instead of Stop when an API error (usage limit, auth, server error…) ended
-            // the turn. A subagent's failure (agent_id set) doesn't end the session's turn.
-            if let agent = p["agent_id"] as? String, !agent.isEmpty { return }
-            setState("idle")
-            r["tool"] = ""
+            // the turn. From a subagent (agent_id set) only that subagent ended.
+            if agent.isEmpty {
+                setState("idle")
+                r["tool"] = ""
+            } else {
+                guard existing != nil else { return }
+                tasks[agent] = nil
+            }
         case "Notification":
             // "idle_prompt" is Claude nudging after ~60 s at the prompt; the session is already
             // idle, so don't turn every idle session "waiting". "auth_success" only reports a
@@ -92,12 +137,21 @@ enum HookHandler {
             }
             let tool = event == "PreToolUse" ? p["tool_name"] as? String ?? "" : ""
             r["tool"] = r["state"] as? String == "working" ? tool : ""
+            if event == "PostToolUse" { trackBackgroundWork() }
+        case "SubagentStart":
+            // runs until SubagentStop; the Agent tool's response names it (trackBackgroundWork)
+            guard !agent.isEmpty else { return }
+            addTask(agent, kind: .agent, label: p["agent_type"] as? String ?? "")
+        case "SubagentStop":
+            guard !agent.isEmpty, existing != nil else { return }
+            tasks[agent] = nil
         case "SessionEnd":
             try? FileManager.default.removeItem(at: file)
             return
         default:
             return
         }
+        r["tasks"] = tasks.isEmpty ? nil : newest(20, of: tasks)
         write(r, to: file, directory: directory, sid: sid)
     }
 
@@ -112,6 +166,13 @@ enum HookHandler {
         ]
     }
 
+    /// Only the most recently started tasks: the hook doesn't see background commands end.
+    private static func newest(_ count: Int, of tasks: [String: Any]) -> [String: Any] {
+        func started(_ task: Any) -> String { (task as? [String: Any])?["started_at"] as? String ?? "" }
+        let kept = tasks.sorted { started($0.value) > started($1.value) }.prefix(count)
+        return Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+    }
+
     private static func read(_ file: URL) -> [String: Any]? {
         guard let data = try? Data(contentsOf: file) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -120,7 +181,6 @@ enum HookHandler {
     /// Write to a temp file in the same directory, then rename over the record.
     private static func write(_ record: [String: Any], to file: URL, directory: URL, sid: String) {
         let fm = FileManager.default
-        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]) else { return }
         let tmp = directory.appendingPathComponent(".\(sid).\(getpid()).\(UInt32.random(in: 0...UInt32.max))")
         do {
@@ -150,11 +210,17 @@ enum HookHandler {
         prompt.range(of: #"^\s*<[a-z]+(-[a-z]+)+[\s>]"#, options: .regularExpression) != nil
     }
 
-    /// Whitespace collapsed, at most 80 characters.
-    static func shortPrompt(_ prompt: String) -> String {
-        var s = prompt.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        if s.hasPrefix(" ") { s.removeFirst() }
-        return s.count > 80 ? String(s.prefix(79)) + "…" : s
+    /// The background task a `<task-notification>` prompt reports as ended.
+    static func endedTask(in prompt: String) -> String? {
+        let pattern = #/<task-id>([^<]+)</task-id>[\s\S]*<status>(?:completed|failed|killed|stopped)</status>/#
+        return prompt.firstMatch(of: pattern).map { String($0.1) }
+    }
+
+    /// Whitespace collapsed, at most `max` characters.
+    static func shorten(_ text: String, to max: Int) -> String {
+        let s = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return s.count > max ? String(s.prefix(max - 1)) + "…" : s
     }
 
     // MARK: - Finding the Claude process

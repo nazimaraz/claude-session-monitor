@@ -1,8 +1,9 @@
 // Claude Session Monitor — unofficial. Not affiliated with Anthropic.
 import Foundation
 
-/// Watches the sessions directory with a kqueue vnode source (no polling for
-/// state changes) and prunes records whose Claude process is gone every 30s.
+/// Watches the sessions directory with a kqueue vnode source and prunes records whose Claude
+/// process is gone every 30 s. Two things no hook event reports are looked at every 3 s:
+/// background commands ending, and the user interrupting a turn.
 final class SessionStore {
     let directory: URL
 
@@ -13,10 +14,17 @@ final class SessionStore {
     /// records keyed by session id.
     var onChange: ((_ old: [String: Session], _ new: [String: Session]) -> Void)?
 
+    /// What a session is called, to sort ties by name.
+    var displayName: (Session) -> String = { $0.project }
+
     private var source: DispatchSourceFileSystemObject?
     private var pruneTimer: Timer?
+    private var recheckTimer: Timer?
+    private let transcripts = TranscriptReader()
     private var pendingReload: DispatchWorkItem?
     private var pendingRearm: DispatchWorkItem?
+    /// Live sessions as recorded, and as shown (see `derive`).
+    private var records: [String: Session] = [:]
     private var byId: [String: Session] = [:]
     private var running = false
 
@@ -43,6 +51,10 @@ final class SessionStore {
         t.tolerance = 5
         RunLoop.main.add(t, forMode: .common)
         pruneTimer = t
+        let r = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.recheck() }
+        r.tolerance = 0.5
+        RunLoop.main.add(r, forMode: .common)
+        recheckTimer = r
     }
 
     func stop() {
@@ -50,6 +62,7 @@ final class SessionStore {
         pendingReload?.cancel(); pendingReload = nil
         pendingRearm?.cancel(); pendingRearm = nil
         pruneTimer?.invalidate(); pruneTimer = nil
+        recheckTimer?.invalidate(); recheckTimer = nil
         source?.cancel(); source = nil
     }
 
@@ -124,6 +137,29 @@ final class SessionStore {
         for case let (_, session?) in readRecords() where Self.isAlive(session.pid) {
             next[session.sessionId] = session
         }
+        records = next
+        show(next.mapValues(derive), notify: notify)
+    }
+
+    /// The record as shown: an interrupted turn as idle, and the background tasks still running.
+    private func derive(_ record: Session) -> Session {
+        var session = record
+        if session.state != .idle, let path = session.transcriptPath {
+            session = session.withInterruption(at: transcripts.interruptedAt(path: path))
+        }
+        session.background = BackgroundTask.running(
+            recorded: session.recordedTasks,
+            live: TaskProcesses.liveIds(claudePid: session.pid ?? 0, sessionId: session.sessionId),
+            idle: session.state == .idle)
+        return session
+    }
+
+    private func recheck() {
+        let next = records.mapValues(derive)
+        if next != byId { show(next, notify: true) }
+    }
+
+    private func show(_ next: [String: Session], notify: Bool) {
         let previous = byId
         byId = next
         sessions = next.values.sorted { a, b in
@@ -133,7 +169,7 @@ final class SessionStore {
                 // waiting / working: longest-running first
                 return a.state == .idle ? a.stateSinceDate > b.stateSinceDate : a.stateSinceDate < b.stateSinceDate
             }
-            return a.project.localizedCaseInsensitiveCompare(b.project) == .orderedAscending
+            return displayName(a).localizedCaseInsensitiveCompare(displayName(b)) == .orderedAscending
         }
         // initial load: pass old == new so no transitions (and no notifications) are detected
         csmLog("reload: \(sessions.map { "\($0.project)=\($0.state.rawValue)" }.joined(separator: ", "))")

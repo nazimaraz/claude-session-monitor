@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifier.onClick = { sessionId, pid in Self.openSession(id: sessionId, pid: pid) }
 
         status.onSelectSession = { session in Self.openSession(id: session.sessionId, pid: session.pid) }
+        store.displayName = Self.displayName
+        status.nameProvider = Self.displayName
         status.titleProvider = { session in DesktopSessions.shared.entry(forCliSessionId: session.sessionId)?.title }
         status.isDesktopSession = { session in DesktopSessions.shared.entry(forCliSessionId: session.sessionId) != nil }
         status.onOpenPreferences = { [weak preferences] in preferences?.show() }
@@ -70,6 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store = nil; status = nil; notifier = nil; preferences = nil
     }
 
+    /// The desktop app environment the session was started from, else the project folder's name.
+    static func displayName(of session: Session) -> String {
+        DesktopSessions.shared.environmentName(forCliSessionId: session.sessionId) ?? session.project
+    }
+
     /// Desktop-app sessions open in Claude at that exact session; anything else
     /// (CLI in a terminal) brings its terminal to the front.
     static func openSession(id: String?, pid: pid_t?) {
@@ -87,13 +94,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let previous = old[id], previous.state != session.state else { continue }
 
             if session.state == .waiting {
-                notify(session, title: "\(session.project): needs your input",
+                notify(session, title: "\(Self.displayName(of: session)): needs your input",
                        body: session.message?.isEmpty == false ? session.message! : Session.readable(session.lastPrompt ?? ""))
-            } else if previous.state == .working && session.state == .idle {
+            } else if previous.state == .working && session.state == .idle && !session.interrupted {
                 let start = session.turnStartedDate ?? previous.stateSinceDate
                 let duration = session.stateSinceDate.timeIntervalSince(start)
                 guard duration >= Double(defaults.integer(forKey: PrefKey.minWorkingSeconds)) else { continue }
-                notify(session, title: "\(session.project): finished in \(DurationFormat.short(duration))",
+                notify(session, title: "\(Self.displayName(of: session)): finished in \(DurationFormat.short(duration))",
                        body: Session.readable(session.lastPrompt ?? ""))
             }
         }

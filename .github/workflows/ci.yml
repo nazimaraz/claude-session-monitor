@@ -66,11 +66,25 @@ jobs:
           jq -e '.state == "working" and .last_prompt == "hi" and .entrypoint == "cli"' "$T/data/ci1.json"
           printf '%s' '{"hook_event_name":"PreToolUse","session_id":"ci1","tool_name":"Bash"}' | CSM_DATA_DIR="$T/data" "$BIN" --hook
           jq -e '.tool == "Bash"' "$T/data/ci1.json"
+          # background tasks: a command, subagents started at the same time; ended by a task
+          # notification and SubagentStop
+          printf '%s' '{"hook_event_name":"PostToolUse","session_id":"ci1","tool_name":"Bash","tool_input":{"description":"Run tests"},"tool_response":{"backgroundTaskId":"b1"}}' | CSM_DATA_DIR="$T/data" "$BIN" --hook
+          for a in a1 a2 a3 a4; do
+            printf '%s' "{\"hook_event_name\":\"SubagentStart\",\"session_id\":\"ci1\",\"agent_id\":\"$a\",\"agent_type\":\"Explore\"}" | CSM_DATA_DIR="$T/data" "$BIN" --hook &
+          done
+          wait
+          printf '%s' '{"hook_event_name":"PostToolUse","session_id":"ci1","tool_name":"Agent","tool_input":{"description":"Map the code"},"tool_response":{"status":"async_launched","agentId":"a1"}}' | CSM_DATA_DIR="$T/data" "$BIN" --hook
+          jq -e '(.tasks | keys) == ["a1", "a2", "a3", "a4", "b1"] and .tasks.b1.label == "Run tests" and .tasks.a1.label == "Map the code"' "$T/data/ci1.json"
+          printf '%s' '{"hook_event_name":"UserPromptSubmit","session_id":"ci1","prompt":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}' | CSM_DATA_DIR="$T/data" "$BIN" --hook
+          for a in a1 a2 a3 a4; do
+            printf '%s' "{\"hook_event_name\":\"SubagentStop\",\"session_id\":\"ci1\",\"agent_id\":\"$a\"}" | CSM_DATA_DIR="$T/data" "$BIN" --hook
+          done
+          jq -e '.last_prompt == "hi" and (has("tasks") | not)' "$T/data/ci1.json"
           printf 'not json' | CSM_DATA_DIR="$T/data" "$BIN" --hook
           # the installer: keeps other settings, is idempotent, removes cleanly
           echo '{"model":"x","hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"other"}]}]}}' > "$T/claude/settings.json"
           CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --install-hooks
-          jq -e '.model == "x" and (.hooks | keys | length) == 8 and (.hooks.Stop | length) == 2' "$T/claude/settings.json"
+          jq -e '.model == "x" and (.hooks | keys | length) == 10 and (.hooks.Stop | length) == 2' "$T/claude/settings.json"
           CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --install-hooks | grep -q "already up to date"
           CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --uninstall-hooks
           jq -e '.model == "x" and (.hooks | keys) == ["Stop"] and .hooks.Stop[0].hooks[0].command == "other"' "$T/claude/settings.json"

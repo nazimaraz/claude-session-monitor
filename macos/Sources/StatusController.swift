@@ -5,6 +5,8 @@ import AppKit
 final class StatusController: NSObject, NSMenuDelegate {
     var onSelectSession: ((Session) -> Void)?
     var onOpenPreferences: (() -> Void)?
+    /// What a session is called: its environment in the desktop app, or its project folder.
+    var nameProvider: (Session) -> String = { $0.project }
     /// Optional display title for a session (e.g. the Claude desktop app's session title).
     var titleProvider: ((Session) -> String?)?
     /// Whether the Claude desktop app owns the session; used when the record has no entrypoint.
@@ -25,7 +27,8 @@ final class StatusController: NSObject, NSMenuDelegate {
     private var animationColor = ActivityColor.current
     private var animationCustomHex = UserDefaults.standard.string(forKey: PrefKey.activityCustomColor)
     private lazy var animationFrames = animationColor.frames(for: animation)
-    // menu bar activity (animation + label + clock) for the lead working session
+    // menu bar activity (animation + label + clock) for the lead working session, or the lead
+    // session with background tasks when none works
     private var activityLead: Session?
     private var otherActive = 0
     private var animTimer: Timer?
@@ -117,11 +120,12 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     /// A session that went working -> idle counts as finished until the user looks at it
     /// (see `isOnScreen`), opens it from its row, or uses "Clear finished". Not when it is on
-    /// screen as it finishes. It stops counting once it starts another turn or ends.
+    /// screen as it finishes, or when the user interrupted it. It stops counting once it starts
+    /// another turn or ends.
     private func trackFinished(old: [String: Session]) {
         let now = Date()
         for session in sessions where session.state == .idle && old[session.sessionId]?.state == .working {
-            if isOnScreen(session) { continue }
+            if session.interrupted || isOnScreen(session) { continue }
             finishedUnseen[session.sessionId] = now
         }
         let idle = Set(sessions.filter { $0.state == .idle }.map(\.sessionId))
@@ -183,18 +187,23 @@ final class StatusController: NSObject, NSMenuDelegate {
         let waiting = sessions.filter { $0.state == .waiting }.count
         let working = sessions.filter { $0.state == .working }.count
         let finished = showBadges ? finishedUnseen.count : 0
+        // idle sessions that still run background tasks: shown like working ones, after them
+        let busy = sessions.filter(\.isInBackground)
+        let tasks = sessions.reduce(0) { $0 + $1.background.count }
         var tip = sessions.isEmpty
             ? "Claude Session Monitor — no sessions"
             : "Claude Session Monitor — \(waiting) waiting, \(working) working, \(sessions.count - waiting - working) idle"
+        if tasks > 0 { tip += ", \(tasks) background task\(tasks == 1 ? "" : "s")" }
         if finished > 0 { tip += " (\(finished) finished since you last looked)" }
         button.toolTip = tip
 
         // A waiting session keeps the orange icon so it stands out; otherwise show what the
         // most recently started working session is doing.
         if showActivity, !anyWaiting,
-           let lead = sessions.filter({ $0.state == .working }).max(by: { $0.turnOrStateDate < $1.turnOrStateDate }) {
+           let lead = sessions.filter({ $0.state == .working }).max(by: { $0.turnOrStateDate < $1.turnOrStateDate })
+            ?? busy.max(by: { $0.backgroundSinceDate < $1.backgroundSinceDate }) {
             activityLead = lead
-            otherActive = active - 1
+            otherActive = active + busy.count - 1
             finishedBadge = finished
             lastActivityTitle = nil   // the badge may have changed: draw again
             button.appearsDisabled = false
@@ -206,7 +215,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         lastActivityTitle = nil
         stopAnimating()
 
-        let symbol = active > 0 ? iconChoice.activeSymbol : iconChoice.idleSymbol
+        let symbol = active + busy.count > 0 ? iconChoice.activeSymbol : iconChoice.idleSymbol
         var image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Claude sessions")
         let tint: NSColor? = anyWaiting ? ActivityColor.badgeColor(.waiting) : nil
         if let tint {
@@ -224,18 +233,19 @@ final class StatusController: NSObject, NSMenuDelegate {
         let title = NSMutableAttributedString()
         if showBadges {
             // plain count of working sessions, then a colored pill each for waiting and finished
-            if working > 0 { title.append(NSAttributedString(string: " \(working)", attributes: attrs)) }
+            let running = working + busy.count
+            if running > 0 { title.append(NSAttributedString(string: " \(running)", attributes: attrs)) }
             for (count, kind) in [(waiting, BadgeKind.waiting), (finished, .finished)] where count > 0 {
                 title.append(NSAttributedString(string: " ", attributes: attrs))
                 title.append(MenuBarBadge.pill(count: count, kind: kind))
             }
-        } else if active > 0 {
+        } else if active + busy.count > 0 {
             if let tint { attrs[.foregroundColor] = tint }
-            title.append(NSAttributedString(string: " \(active)", attributes: attrs))
+            title.append(NSAttributedString(string: " \(active + busy.count)", attributes: attrs))
         }
         if title.length > 0 { button.attributedTitle = title } else { button.title = "" }
-        // dimmed when nothing is working, waiting or newly finished
-        button.appearsDisabled = active == 0 && finished == 0
+        // dimmed when nothing is working, waiting, running in the background or newly finished
+        button.appearsDisabled = active == 0 && busy.isEmpty && finished == 0
     }
 
     // MARK: - Menu bar activity
@@ -260,14 +270,17 @@ final class StatusController: NSObject, NSMenuDelegate {
         animTimer = nil
     }
 
-    /// Sprite frame + " Running command  18m 43s" (+N when other sessions are working too).
+    /// Sprite frame + " Running command  18m 43s" or " Background command  1m 21s" (+N when
+    /// other sessions are working too).
     private func renderActivity() {
         guard let button = statusItem?.button, let lead = activityLead else { return }
         let frames = animationFrames
         button.image = frames[frameIndex % frames.count]
-        var text = " \(lead.activity)"
+        let background = lead.isInBackground
+        var text = " \(background ? lead.backgroundActivity : lead.activity)"
         if showActivityTime {
-            text += "  \(DurationFormat.short(Date().timeIntervalSince(lead.turnOrStateDate)))"
+            let since = background ? lead.backgroundSinceDate : lead.turnOrStateDate
+            text += "  \(DurationFormat.short(Date().timeIntervalSince(since)))"
         }
         if otherActive > 0 { text += "  +\(otherActive)" }
         // Re-setting the title re-lays out the status item; the clock only changes once a second.
@@ -342,13 +355,15 @@ final class StatusController: NSObject, NSMenuDelegate {
         let shown = defaults.bool(forKey: PrefKey.showAllSessions)
             ? sessions
             : Array(sessions.prefix(max(1, defaults.integer(forKey: PrefKey.maxSessions))))
-        let rows = shown.map { (session: $0, title: self.titleProvider?($0), finished: self.isFinishedUnseen($0)) }
+        let rows = shown.map {
+            (session: $0, name: self.nameProvider($0), title: self.titleProvider?($0), finished: self.isFinishedUnseen($0))
+        }
         let width = SessionRowView.preferredWidth(for: rows)
-        for (session, title, finished) in rows {
-            let item = NSMenuItem(title: session.project, action: #selector(selectRow(_:)), keyEquivalent: "")
+        for (session, name, title, finished) in rows {
+            let item = NSMenuItem(title: name, action: #selector(selectRow(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = session.sessionId
-            let view = SessionRowView(session: session, title: title, surface: surface(of: session),
+            let view = SessionRowView(session: session, name: name, title: title, surface: surface(of: session),
                                       finished: finished, width: width)
             view.onClick = { [weak self] in self?.open(session) }
             item.view = view

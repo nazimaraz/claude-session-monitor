@@ -30,15 +30,15 @@ and both implementations in the same change.
 
 | Event | Effect |
 |---|---|
-| every event | `entrypoint` from `CLAUDE_CODE_ENTRYPOINT` (`cli`, `claude-desktop`, `vscode`…), when set. *(Linux only so far)* `transcript_path` from the event |
+| every event | `entrypoint` from `CLAUDE_CODE_ENTRYPOINT` (`cli`, `claude-desktop`, `vscode`…), when set. `transcript_path` from the event |
 | `SessionStart` | new record: `state: idle`. Existing record (resume / compact / clear): refresh `pid` and `cwd`, keep the state |
-| `UserPromptSubmit` | `state: working`, `last_prompt` (whitespace collapsed, 80 chars), `turn_started_at`; clears `message` and `tool`. A prompt Claude Code submits itself (it opens with a kebab-case tag such as `<task-notification>`) leaves `last_prompt` unchanged. *(Linux only so far)* such a `<task-notification>` with `<status>completed|failed|killed|stopped</status>` removes its `<task-id>` from `tasks` |
+| `UserPromptSubmit` | `state: working`, `last_prompt` (whitespace collapsed, 80 chars), `turn_started_at`; clears `message` and `tool`. A prompt Claude Code submits itself (it opens with a kebab-case tag such as `<task-notification>`) leaves `last_prompt` unchanged. Such a `<task-notification>` with `<status>completed|failed|killed|stopped</status>` removes its `<task-id>` from `tasks` |
 | `Notification` | `state: waiting` and `message`; ignores `idle_prompt`, `auth_success` and an untyped "waiting for your input" |
 | `PreToolUse` | `tool` = `tool_name` while working; `waiting → working`; creates a `working` record if there is none; idle stays idle |
-| `PostToolUse` | clears `tool`; `waiting → working`; creates a `working` record if there is none. *(Linux only so far)* background work: `tool_response.backgroundTaskId` → `tasks[id]` `kind: command`; `Monitor` with `tool_response.taskId` → `kind: monitor`; `tool_response.agentId` relabels a known subagent; `tool_response.task_id` (TaskStop) removes it. Label: `tool_input.description`, else the command, 60 chars |
+| `PostToolUse` | clears `tool`; `waiting → working`; creates a `working` record if there is none. Background work: `tool_response.backgroundTaskId` → `tasks[id]` `kind: command`; `Monitor` with `tool_response.taskId` → `kind: monitor`; `tool_response.agentId` relabels a known subagent; `tool_response.task_id` (TaskStop) removes it. Label: `tool_input.description`, else the command, 60 chars |
 | `Stop` | `state: idle`; clears `tool` and `message` |
-| `StopFailure` | sent instead of `Stop` when an API error (`rate_limit`, `authentication_failed`, `server_error`…) ended the turn: the same as `Stop`. With `agent_id` (a subagent's turn failed): no state change; *(Linux only so far)* removes `tasks[agent_id]` |
-| `SubagentStart` / `SubagentStop` | *(Linux only so far)* add / remove `tasks[agent_id]` (`kind: agent`, label `agent_type` until the Agent tool's response names it). No state change |
+| `StopFailure` | sent instead of `Stop` when an API error (`rate_limit`, `authentication_failed`, `server_error`…) ended the turn: the same as `Stop`. With `agent_id` (a subagent's turn failed): no state change, removes `tasks[agent_id]` |
+| `SubagentStart` / `SubagentStop` | add / remove `tasks[agent_id]` (`kind: agent`, label `agent_type` until the Agent tool's response names it). No state change |
 | `SessionEnd` | delete the record |
 
 ## Record
@@ -67,7 +67,7 @@ and both implementations in the same change.
 
 `state` is `idle`, `working` or `waiting`. `tool` is the running tool's name, otherwise
 empty. `entrypoint` is empty when Claude Code doesn't set `CLAUDE_CODE_ENTRYPOINT`.
-`turn_started_at` is `null` until the first prompt. `tasks` (Linux only so far; absent when
+`turn_started_at` is `null` until the first prompt. `tasks` (absent when
 empty) keeps the 20 newest background tasks the hook saw start: a command's end has no hook
 event, so the UI decides which commands and monitors still run. Timestamps are ISO-8601 UTC. (Linux
 versions before the formats were shared wrote epoch seconds; the extension still reads them.)
@@ -76,7 +76,7 @@ versions before the formats were shared wrote epoch seconds; the extension still
 
 - **Order:** waiting, then working, then idle. Waiting and working: longest-running first;
   idle: most recent first. Ties by name.
-- **Name:** the project folder's name. *(Linux only so far)* a Claude desktop session started
+- **Name:** the project folder's name. A Claude desktop session started
   from an environment is called after the environment instead, in the menu and in
   notifications: the session file's `startedFromEnvironmentId`, looked up in the desktop app's
   `ccd-session-presets.json` (`byAccount.<account>.presets[]`, `id` and `name`). One
@@ -121,13 +121,13 @@ versions before the formats were shared wrote epoch seconds; the extension still
   and Disconnect in Preferences; repair at startup when outdated; ask at startup when not
   connected, unless the user said Not Now or disconnected.
 - **Durations:** `12s`, `6m 12s`, `1h 05m`.
-- **Interrupted turns** *(Linux only so far)*: interrupting a turn (Esc, the stop button)
+- **Interrupted turns**: interrupting a turn (Esc, the stop button)
   sends no hook event, so every 3 s the UI reads the last 64 KB of a working or waiting
   session's `transcript_path`. If its last user/assistant entry (not sidechain or meta) is
   Claude Code's `[Request interrupted by user]` (or `… for tool use]`) text, dated at least
   1 s after `turn_started_at`, the session shows as idle since then. That is not a
   "finished" turn: no notification, no finished count. The record itself is not changed.
-- **Background tasks** *(Linux only so far)*: under each row, one line per running
+- **Background tasks**: under each row, one line per running
   background task (kind, label, time), up to five then `+N more in background`. Running
   commands and monitors are the Claude process's children whose stdout is
   `…/<session_id>/tasks/<task_id>.output` (checked every 3 s); subagents are those in

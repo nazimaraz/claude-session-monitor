@@ -11,7 +11,7 @@ import AppKit
 ///   older location of the app are replaced.
 enum HookInstaller {
     static let events = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification",
-                         "PreToolUse", "PostToolUse", "SessionEnd"]
+                         "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop", "SessionEnd"]
 
     enum Status: Equatable {
         case connected
