@@ -67,7 +67,8 @@ and both implementations in the same change.
 
 `state` is `idle`, `working` or `waiting`. `tool` is the running tool's name, otherwise
 empty. `entrypoint` is empty when Claude Code doesn't set `CLAUDE_CODE_ENTRYPOINT`.
-`turn_started_at` is `null` until the first prompt. `tasks` (absent when
+`turn_started_at` is `null` until the first prompt. `bridge_session_id` (macOS only) is `CLAUDE_CODE_BRIDGE_SESSION_ID`, absent
+while Remote Control is off. `tasks` (absent when
 empty) keeps the 20 newest background tasks the hook saw start: a command's end has no hook
 event, so the UI decides which commands and monitors still run. Timestamps are ISO-8601 UTC. (Linux
 versions before the formats were shared wrote epoch seconds; the extension still reads them.)
@@ -137,6 +138,17 @@ versions before the formats were shared wrote epoch seconds; the extension still
   `Background agent` / `Background monitor` or `N background tasks`, and the time since its
   oldest task started. Waiting/finished counts and notifications are unchanged.
 
+- **Remote Control sessions** (macOS only so far): connected Remote Control sessions on other
+  computers, from the list the Claude desktop app keeps in its IndexedDB
+  (`https_claude.ai_0.indexeddb.leveldb`, key `react-query-cache`, query
+  `sessions_api_list_sessions`), looked at every 5 s. State from `worker_status`: `running` →
+  working, `requires_action` → waiting, else idle; an idle one with `status_bucket: blocked`
+  is waiting while `unread`. Time in state from `updated_at`. A finished one is seen once
+  `unread` is false. Hidden when the list is older than 15 min or the Claude app isn't
+  running. In a group of their own after the others, tag `RC`; a click opens
+  `https://claude.ai/code/<id>`. One that also has a record here (`bridge_session_id`, or the
+  desktop app's `bridgeSessionIds`) is left out.
+
 ## Platform differences
 
 | | macOS | Linux |
@@ -149,4 +161,5 @@ versions before the formats were shared wrote epoch seconds; the extension still
 | Named colors | macOS system colors | the same colors' dark-appearance values (the top bar is dark) |
 | Notification without permission | `osascript` fallback | not needed |
 | Installing | `.dmg` download or `install.sh` | `install.sh` |
+| Remote Control sessions on other computers | listed | not yet |
 | Desktop app files | `~/Library/Application Support/Claude/` | `~/.config/Claude/` |

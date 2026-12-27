@@ -158,12 +158,37 @@ The `settings.json.csm-backup-*` backups are kept.
 - **Footer:** Clear finished (while any session counts as finished), Mute notifications,
   Preferences…, Quit.
 
+### Remote Control sessions
+
+Sessions with [Remote Control](https://code.claude.com/docs/en/remote-control) on, running on
+your other computers, are listed under **Remote Control** with the tag **RC**. The Claude
+desktop app must be open on this Mac and signed in to the same account; nothing has to be
+installed on the other computers.
+
+- A row shows the session's title and whether it is working, idle, finished or waiting. What
+  the session is running and your last prompt aren't known here. The tooltip has the model.
+- A session waits when it asks for permission, or when Claude ended its turn with something
+  only you can settle. The latter stops counting as waiting once you open the session, on
+  any device, and then says `needs your input` until you answer.
+- A finished session stops counting once you open it, on any device.
+- Clicking a row opens the session on claude.ai.
+- Disconnected sessions and cloud sessions are not listed. A session on this Mac with Remote
+  Control on is listed once, with this Mac's sessions.
+
+The Claude app refreshes the list every few seconds while you use it, but sometimes only
+after some minutes, so remote rows can be late. The heading says how old the list is
+(`updated 3m ago`), and after 15 minutes the rows are hidden until the Claude app is open
+again.
+
 ### Notifications
 
 - `<name>: finished in 6m 12s` when a session goes working → idle, if the turn took at
   least `minWorkingSeconds`. The body is the last prompt.
 - `<name>: needs your input` when a session goes to waiting. The body is the permission
   message. The name is the same as in the menu.
+
+For a Remote Control session the body only says that it is one, and neither is sent when you
+already have the session open.
 
 Neither is sent while the session's terminal (or the Claude app) is the frontmost app,
 unless `notifyOnlyWhenUnfocused` is off. A newer notification for a session replaces the
@@ -268,6 +293,7 @@ user]`, the session shows as idle, without a "finished" notification.
   "term_program": "iTerm.app",
   "entrypoint": "cli",
   "transcript_path": "/Users/me/.claude/projects/-Users-me-Projects-api/6f1c….jsonl",
+  "bridge_session_id": "session_01AbC…",
   "tasks": {
     "b6bi7xa8s": {"kind": "command", "label": "Run the e2e suite", "started_at": "2026-12-02T09:52:01Z"}
   }
@@ -276,7 +302,8 @@ user]`, the session shows as idle, without a "finished" notification.
 
 `state` is one of `idle`, `working` or `waiting`. `tool` is the Claude Code tool name while
 one runs, otherwise empty. `entrypoint` is empty when Claude Code doesn't set
-`CLAUDE_CODE_ENTRYPOINT`. `turn_started_at` is `null` until the first prompt. `tasks` (absent
+`CLAUDE_CODE_ENTRYPOINT`. `turn_started_at` is `null` until the first prompt.
+`bridge_session_id` is there only while Remote Control is on for the session. `tasks` (absent
 when empty) keeps the 20 newest background tasks the hook saw start. All timestamps are
 ISO-8601 UTC. The hook keeps fields it doesn't know.
 
@@ -308,6 +335,11 @@ ISO-8601 UTC. The hook keeps fields it doesn't know.
   `~/Library/Application Support/Claude/ccd-session-presets.json`. To notice an interrupted
   turn, it reads the last 64 KB of a working or waiting session's transcript; nothing from it
   is stored.
+- **Remote Control sessions:** the app reads (never writes) the page data the Claude app saves
+  in `~/Library/Application Support/Claude/IndexedDB/`. It holds more about your claude.ai
+  account than the session list; only the list is used, it is kept in memory, and nothing of
+  it is stored or sent. The app doesn't read or use your login. Turn **Show Remote Control
+  sessions** off in Preferences and the data isn't read at all.
 - **Removal:** `uninstall.sh` deletes `~/.cache/claude-session-monitor/`, including all
   session records and logs.
 
@@ -325,6 +357,9 @@ ISO-8601 UTC. The hook keeps fields it doesn't know.
   `~/Library/Application Support/Claude/claude-code-sessions/`. If their format changes, the
   desktop title disappears, the row shows the project folder's name instead of the
   environment's, and the click falls back to focusing the app that owns the process.
+- **Remote Control sessions** come from Chromium's storage of the Claude app, an internal,
+  undocumented format that is harder to read than the files above. If it changes, remote
+  sessions disappear from the menu; sessions on this Mac are not affected.
 - **Background tasks** started before the hook was updated show as `Background command`
   without a time; subagents started then are not listed.
 - **Sessions started before installing** appear after their next prompt. Claude Code reads
@@ -361,6 +396,15 @@ macos/build.sh
 pkill -x ClaudeSessionMonitor
 open --env CSM_DATA_DIR=/tmp/csm-test --env CSM_DEBUG=1 --stderr /tmp/csm.log "macos/build/Claude Session Monitor.app"
 CSM_DATA_DIR=/tmp/csm-test scripts/csm-simulate.sh demo
+```
+
+Remote Control sessions can be faked too (running it again changes them), and
+`--remote-sessions` prints what the app reads from the Claude app's real list:
+
+```bash
+macos/tests/remote-sessions.py write /tmp/csm-remote "Build=running" "Review=idle,unread" "Plan=idle,blocked,unread"
+open --env CSM_CLAUDE_CACHE_DIR=/tmp/csm-remote "macos/build/Claude Session Monitor.app"
+"macos/build/Claude Session Monitor.app/Contents/MacOS/ClaudeSessionMonitor" --remote-sessions
 ```
 
 To try the hook by hand:
@@ -453,6 +497,8 @@ macos/
     SessionRowView.swift         one menu row (custom view: time, APP/CLI tag, background tasks)
     ActivitySprite.swift         menu bar animations and their colors
     MenuBarBadge.swift           colored waiting / finished counts in the menu bar
+    RemoteSessions.swift         Remote Control sessions on other computers
+    ClaudeAppCache.swift         reads the Claude app's saved page data, where their list is
     DesktopSessions.swift        maps sessions to the Claude desktop app's own session files
     Notifier.swift               UNUserNotificationCenter + osascript fallback
     Preferences.swift            UserDefaults keys + SwiftUI preferences window

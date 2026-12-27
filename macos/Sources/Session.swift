@@ -30,6 +30,8 @@ struct Session: Codable, Equatable {
     var termProgram: String?
     var entrypoint: String?
     var transcriptPath: String?
+    /// The session's Remote Control id while that is on, to not list it as a remote one too.
+    var bridgeSessionId: String?
     var tasks: [String: TaskRecord]?
 
     // Not in the record: worked out by SessionStore from the running processes and the transcript.
@@ -37,6 +39,9 @@ struct Session: Codable, Equatable {
     var background: [BackgroundTask] = []
     /// The user interrupted the turn: idle, but not "finished".
     var interrupted = false
+    /// Set for a Remote Control session on another computer (RemoteSessions.swift): it has no
+    /// record, process or folder here.
+    var remote: RemoteSession?
 
     struct TaskRecord: Codable, Equatable {
         var kind: String?
@@ -61,10 +66,12 @@ struct Session: Codable, Equatable {
         case termProgram = "term_program"
         case entrypoint
         case transcriptPath = "transcript_path"
+        case bridgeSessionId = "bridge_session_id"
         case tasks
     }
 
     var project: String {
+        if let remote { return remote.title }
         let base = (cwd as NSString).lastPathComponent
         return base.isEmpty ? (cwd.isEmpty ? "(unknown)" : cwd) : base
     }
@@ -72,9 +79,10 @@ struct Session: Codable, Equatable {
     var stateSinceDate: Date { ISODate.parse(stateSince) ?? Date() }
     var turnStartedDate: Date? { turnStartedAt.flatMap(ISODate.parse) }
 
-    /// Where the session runs: the Claude desktop app or a terminal/editor. nil when the hook
-    /// did not record it (records written by older hooks).
+    /// Where the session runs: the Claude desktop app, a terminal/editor or another computer.
+    /// nil when the hook did not record it (records written by older hooks).
     var surface: SessionSurface? {
+        if remote != nil { return .remote }
         switch entrypoint ?? "" {
         case "": return nil
         case "claude-desktop": return .app
@@ -124,7 +132,7 @@ struct Session: Codable, Equatable {
         switch state {
         case .waiting: return "Waiting for you"
         case .idle: return "Idle"
-        case .working: return Self.label(forTool: tool ?? "")
+        case .working: return remote == nil ? Self.label(forTool: tool ?? "") : "Working remotely"
         }
     }
 
@@ -152,6 +160,7 @@ struct Session: Codable, Equatable {
 
     /// Subtitle line: the permission/input message while waiting, else the last prompt.
     var subtitle: String {
+        if let remote { return remote.needsInput ? "needs your input" : "" }
         if state == .waiting, let m = message, !m.isEmpty { return m }
         return Self.readable(lastPrompt ?? "")
     }
@@ -171,7 +180,15 @@ struct Session: Codable, Equatable {
 }
 
 enum SessionSurface: String {
-    case app = "APP", cli = "CLI"
+    case app = "APP", cli = "CLI", remote = "RC"
+
+    var label: String {
+        switch self {
+        case .app: return "Claude app"
+        case .cli: return "Terminal / editor"
+        case .remote: return "Remote Control, on another computer"
+        }
+    }
 }
 
 enum ISODate {

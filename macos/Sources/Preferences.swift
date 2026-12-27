@@ -20,6 +20,7 @@ enum PrefKey {
     static let showBadges = "showBadges"                         // Bool, default true: colored waiting/finished counts
     static let waitingBadgeColor = "waitingBadgeColor"           // String (ActivityColor.badgeChoices), default "orange"
     static let finishedBadgeColor = "finishedBadgeColor"         // String (ActivityColor.badgeChoices), default "blue"
+    static let showRemoteSessions = "showRemoteSessions"         // Bool, default true: Remote Control sessions on other computers
     static let hooksDeclined = "hooksDeclined"                   // Bool: said "Not Now" / disconnected; don't ask at launch
 
     static func registerDefaults() {
@@ -39,6 +40,7 @@ enum PrefKey {
             showBadges: true,
             waitingBadgeColor: ActivityColor.orange.rawValue,
             finishedBadgeColor: ActivityColor.blue.rawValue,
+            showRemoteSessions: true,
         ])
     }
 }
@@ -106,6 +108,7 @@ struct PreferencesView: View {
     @AppStorage(PrefKey.showBadges) private var showBadges = true
     @AppStorage(PrefKey.waitingBadgeColor) private var waitingBadgeColor = ActivityColor.orange.rawValue
     @AppStorage(PrefKey.finishedBadgeColor) private var finishedBadgeColor = ActivityColor.blue.rawValue
+    @AppStorage(PrefKey.showRemoteSessions) private var showRemoteSessions = true
     @ObservedObject private var connection = HookConnection.shared
     @State private var openAtLogin = LoginItem.isEnabled
     @State private var loginError: String?
@@ -144,6 +147,10 @@ struct PreferencesView: View {
                 }
                 if let error = connection.lastError {
                     Text(error).font(.footnote).foregroundStyle(.red)
+                }
+                Toggle(isOn: $showRemoteSessions) {
+                    Text("Show Remote Control sessions")
+                    Text("Sessions on your other computers, from the list the Claude app saves on this Mac. They update only while the Claude app is open.")
                 }
                 Toggle("Open at login", isOn: Binding(
                     get: { openAtLogin },

@@ -89,6 +89,9 @@ jobs:
           CLAUDE_CONFIG_DIR="$T/claude" "$BIN" --uninstall-hooks
           jq -e '.model == "x" and (.hooks | keys) == ["Stop"] and .hooks.Stop[0].hooks[0].command == "other"' "$T/claude/settings.json"
 
+      - name: Test reading Remote Control sessions
+        run: macos/tests/remote-sessions.py test "macos/build/Claude Session Monitor.app/Contents/MacOS/ClaudeSessionMonitor"
+
       - name: Install shellcheck
         run: brew install shellcheck
 

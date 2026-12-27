@@ -50,6 +50,9 @@ enum HookHandler {
         if let transcript = p["transcript_path"] as? String, !transcript.isEmpty {
             r["transcript_path"] = transcript
         }
+        // set only while Remote Control is on for the session
+        let bridge = ProcessInfo.processInfo.environment["CLAUDE_CODE_BRIDGE_SESSION_ID"] ?? ""
+        r["bridge_session_id"] = bridge.isEmpty ? nil : bridge
         var tasks = r["tasks"] as? [String: Any] ?? [:]
         let agent = p["agent_id"] as? String ?? ""
 

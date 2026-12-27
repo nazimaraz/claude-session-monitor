@@ -20,6 +20,8 @@ final class DesktopSessions {
         let title: String?
         let environmentId: String?
         let cliIds: Set<String>
+        /// The session's ids in Remote Control, now or earlier (`session_…`).
+        let bridgeIds: [String]
         let isArchived: Bool
         let lastActivity: Double
         /// When the session was last opened in the app, or nil if the file doesn't say.
@@ -147,6 +149,7 @@ final class DesktopSessions {
         guard !cliIds.isEmpty else { return nil }
         let title = (obj["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Entry(localId: localId, title: title, environmentId: environmentId(obj), cliIds: cliIds,
+                     bridgeIds: obj["bridgeSessionIds"] as? [String] ?? [],
                      isArchived: obj["isArchived"] as? Bool ?? false,
                      lastActivity: (obj["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0,
                      lastFocused: (obj["lastFocusedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) })

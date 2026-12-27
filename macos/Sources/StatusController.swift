@@ -15,6 +15,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
     private var sessions: [Session] = []
+    private var remoteStatus = RemoteSessionStore.Status.none
     private var rowItems: [(item: NSMenuItem, view: SessionRowView)] = []
     private var tickTimer: Timer?
     private var menuIsOpen = false
@@ -111,11 +112,14 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     /// `old` is the previous records by session id, to spot sessions that just finished.
-    func update(sessions: [Session], old: [String: Session] = [:]) {
+    func update(sessions: [Session], old: [String: Session] = [:], remote: RemoteSessionStore.Status = .none) {
+        let before = (self.sessions, remoteHeader, remoteStatus == .outdated)
         self.sessions = sessions
+        remoteStatus = remote
         trackFinished(old: old)
         updateButton()
-        if menuIsOpen { rebuildMenu() }
+        // the Claude app refreshes the remote list every few seconds, mostly without changes
+        if menuIsOpen, before != (sessions, remoteHeader, remote == .outdated) { rebuildMenu() }
     }
 
     /// A session that went working -> idle counts as finished until the user looks at it
@@ -135,8 +139,10 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     /// Whether the user is looking at the session now. A terminal session: its terminal app is
     /// in front (which tab is unknown). A Claude desktop session: the app is in front and
-    /// shows that session, i.e. it is the one opened most recently there.
+    /// shows that session, i.e. it is the one opened most recently there. A remote session: it
+    /// has been opened, on any device, since it last did something.
     private func isOnScreen(_ session: Session) -> Bool {
+        if let remote = session.remote { return !remote.unread }
         guard let pid = session.pid, let owner = TerminalFocus.owningApp(of: pid),
               owner.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier
         else { return false }
@@ -338,15 +344,9 @@ final class StatusController: NSObject, NSMenuDelegate {
             menu.addItem(connect)
             menu.addItem(.separator())
         }
-        if #available(macOS 14.0, *) {
-            menu.addItem(.sectionHeader(title: "Claude Code sessions"))
-        } else {
-            let header = NSMenuItem(title: "Claude Code sessions", action: nil, keyEquivalent: "")
-            header.isEnabled = false
-            menu.addItem(header)
-        }
+        addHeader("Claude Code sessions")
 
-        if sessions.isEmpty {
+        if !sessions.contains(where: { $0.remote == nil }) {
             let empty = NSMenuItem(title: "No running sessions", action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
@@ -359,7 +359,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             (session: $0, name: self.nameProvider($0), title: self.titleProvider?($0), finished: self.isFinishedUnseen($0))
         }
         let width = SessionRowView.preferredWidth(for: rows)
-        for (session, name, title, finished) in rows {
+        func addRow(_ session: Session, _ name: String, _ title: String?, _ finished: Bool) {
             let item = NSMenuItem(title: name, action: #selector(selectRow(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = session.sessionId
@@ -369,6 +369,18 @@ final class StatusController: NSObject, NSMenuDelegate {
             item.view = view
             menu.addItem(item)
             rowItems.append((item, view))
+        }
+        for row in rows where row.session.remote == nil { addRow(row.session, row.name, row.title, row.finished) }
+        let remoteRows = rows.filter { $0.session.remote != nil }
+        if !remoteRows.isEmpty || remoteStatus == .outdated {
+            menu.addItem(.separator())
+            addHeader(remoteHeader)
+            for row in remoteRows { addRow(row.session, row.name, row.title, row.finished) }
+            if remoteRows.isEmpty {
+                let hint = NSMenuItem(title: "Open the Claude app to see these sessions", action: nil, keyEquivalent: "")
+                hint.isEnabled = false
+                menu.addItem(hint)
+            }
         }
         if shown.count < sessions.count {
             let more = NSMenuItem(title: "+\(sessions.count - shown.count) more (change in Preferences)", action: nil, keyEquivalent: "")
@@ -399,6 +411,23 @@ final class StatusController: NSObject, NSMenuDelegate {
         let quit = NSMenuItem(title: "Quit Claude Session Monitor",
                               action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
+    }
+
+    private func addHeader(_ title: String) {
+        if #available(macOS 14.0, *) {
+            menu.addItem(.sectionHeader(title: title))
+        } else {
+            let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+        }
+    }
+
+    /// Says how old the list is once the Claude app hasn't refreshed it for a minute.
+    private var remoteHeader: String {
+        guard case .live(let fetchedAt) = remoteStatus else { return "Remote Control" }
+        let age = Date().timeIntervalSince(fetchedAt)
+        return age < 60 ? "Remote Control" : "Remote Control — updated \(Int(age / 60))m ago"
     }
 
     /// Called every second while the menu is open: only the elapsed time changes.

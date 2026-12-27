@@ -3,6 +3,9 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: SessionStore?
+    private var remoteStore: RemoteSessionStore?
+    /// Every session shown, on this Mac and remote, by id.
+    private var shown: [String: Session] = [:]
     private var status: StatusController?
     private var notifier: Notifier?
     private var preferences: PreferencesWindowController?
@@ -40,17 +43,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.isDesktopSession = { session in DesktopSessions.shared.entry(forCliSessionId: session.sessionId) != nil }
         status.onOpenPreferences = { [weak preferences] in preferences?.show() }
 
-        store.onChange = { [weak self, weak store] old, new in
-            guard let self, let store else { return }
-            self.status?.update(sessions: store.sessions, old: old)
-            self.handleTransitions(old: old, new: new)
-        }
+        let remoteStore = RemoteSessionStore()
+        store.onChange = { [weak self] _, _ in self?.sessionsChanged() }
+        remoteStore.onChange = { [weak self] in self?.sessionsChanged() }
 
         self.store = store
+        self.remoteStore = remoteStore
         self.status = status
         self.notifier = notifier
         self.preferences = preferences
         store.start()
+        remoteStore.start()
         csmLog("watching \(store.directory.path)")
 
         HookConnection.shared.onChange = { [weak status] in status?.hooksChanged() }
@@ -66,20 +69,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         store?.onChange = nil
         store?.stop()
+        remoteStore?.onChange = nil
+        remoteStore?.stop()
         status?.tearDown()
         notifier?.tearDown()
         preferences?.close()
-        store = nil; status = nil; notifier = nil; preferences = nil
+        store = nil; remoteStore = nil; status = nil; notifier = nil; preferences = nil
+    }
+
+    /// Sessions on this Mac or remote ones changed: show them all, and notify about those that
+    /// finished or need input. A session that wasn't known before has no transition.
+    private func sessionsChanged() {
+        guard let store, let remoteStore else { return }
+        let old = shown
+        shown = Dictionary(uniqueKeysWithValues: store.sessions.map { ($0.sessionId, $0) })
+        // a session on this Mac with Remote Control on is in both lists
+        let here = Set(store.sessions.flatMap { session in
+            (session.bridgeSessionId.map { [$0] } ?? [])
+                + (DesktopSessions.shared.entry(forCliSessionId: session.sessionId)?.bridgeIds ?? [])
+        }.map(RemoteSession.bareId))
+        for session in remoteStore.sessions where !here.contains(RemoteSession.bareId(session.sessionId)) {
+            shown[session.sessionId] = session
+        }
+        status?.update(sessions: SessionStore.sorted(shown.values, name: Self.displayName), old: old,
+                       remote: remoteStore.status)
+        handleTransitions(old: old, new: shown)
     }
 
     /// The desktop app environment the session was started from, else the project folder's name.
     static func displayName(of session: Session) -> String {
-        DesktopSessions.shared.environmentName(forCliSessionId: session.sessionId) ?? session.project
+        if session.remote != nil { return session.project }
+        return DesktopSessions.shared.environmentName(forCliSessionId: session.sessionId) ?? session.project
     }
 
     /// Desktop-app sessions open in Claude at that exact session; anything else
-    /// (CLI in a terminal) brings its terminal to the front.
+    /// (CLI in a terminal) brings its terminal to the front. Remote ones open on claude.ai.
     static func openSession(id: String?, pid: pid_t?) {
+        if let id, let url = RemoteSession.url(for: id) { NSWorkspace.shared.open(url); return }
         if let id, DesktopSessions.shared.open(cliSessionId: id) { return }
         if let pid { TerminalFocus.focus(pid: pid) }
     }
@@ -95,19 +121,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             if session.state == .waiting {
                 notify(session, title: "\(Self.displayName(of: session)): needs your input",
-                       body: session.message?.isEmpty == false ? session.message! : Session.readable(session.lastPrompt ?? ""))
+                       body: session.remote != nil ? Self.remoteBody
+                           : session.message?.isEmpty == false ? session.message! : Session.readable(session.lastPrompt ?? ""))
             } else if previous.state == .working && session.state == .idle && !session.interrupted {
                 let start = session.turnStartedDate ?? previous.stateSinceDate
                 let duration = session.stateSinceDate.timeIntervalSince(start)
                 guard duration >= Double(defaults.integer(forKey: PrefKey.minWorkingSeconds)) else { continue }
                 notify(session, title: "\(Self.displayName(of: session)): finished in \(DurationFormat.short(duration))",
-                       body: Session.readable(session.lastPrompt ?? ""))
+                       body: session.remote != nil ? Self.remoteBody : Session.readable(session.lastPrompt ?? ""))
             }
         }
     }
 
+    private static let remoteBody = "Remote Control session on another computer"
+
     private func notify(_ session: Session, title: String, body: String) {
         let defaults = UserDefaults.standard
+        if defaults.bool(forKey: PrefKey.notifyOnlyWhenUnfocused), session.remote?.unread == false {
+            csmLog("skip (open in the Claude app): \(title)")
+            return
+        }
         if defaults.bool(forKey: PrefKey.notifyOnlyWhenUnfocused),
            let pid = session.pid, TerminalFocus.isOwnerFrontmost(pid: pid) {
             csmLog("skip (terminal focused): \(title)")

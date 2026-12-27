@@ -4,6 +4,11 @@
 
 ### Added
 
+- Remote Control sessions on your other computers, in a group of their own in the menu
+  (tag **RC**). They count in the menu bar and notify like the others, and a click opens the
+  session on claude.ai. The app finds them in the list the Claude desktop app saves on this
+  Mac, so they update only while the Claude app is open. Nothing is sent over the network.
+  **Show Remote Control sessions** in Preferences turns them off.
 - Background work in the menu, as in the Linux version: under each session, its running
   background commands, monitors and subagents, with their descriptions and how long they
   have run. An idle session with background work says `in background`. In the menu bar such a

@@ -95,6 +95,7 @@ final class SessionRowView: NSView {
             addSubview(view)
         }
         pill.isHidden = surface == nil
+        pill.imageAlignment = .alignRight   // "RC" is narrower than the slot
 
         NSLayoutConstraint.activate([
             dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
@@ -127,8 +128,8 @@ final class SessionRowView: NSView {
             addTaskLine(kind: "", text: "+\(tasks.count - Self.maxTasks) more in background", started: nil)
         }
 
-        toolTip = [surface.map { $0 == .app ? "Claude app" : "Terminal / editor" }, session.cwd]
-            .compactMap { $0 }.joined(separator: " · ")
+        toolTip = [surface?.label, session.remote?.model ?? session.cwd]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         applyContent()
     }
 
@@ -277,7 +278,7 @@ final class SessionRowView: NSView {
 
     private static var pillCache: [String: NSImage] = [:]
 
-    /// A small rounded "APP" / "CLI" tag. Drawn lazily, so its colors follow the appearance.
+    /// A small rounded "APP" / "CLI" / "RC" tag. Drawn lazily, so its colors follow the appearance.
     static func pillImage(_ surface: SessionSurface, selected: Bool) -> NSImage {
         let key = surface.rawValue + (selected ? "+" : "")
         if let cached = pillCache[key] { return cached }
@@ -296,7 +297,7 @@ final class SessionRowView: NSView {
                       withAttributes: attrs)
             return true
         }
-        image.accessibilityDescription = surface == .app ? "Claude app" : "Terminal"
+        image.accessibilityDescription = surface.label
         pillCache[key] = image
         return image
     }

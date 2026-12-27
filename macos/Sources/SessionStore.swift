@@ -162,18 +162,23 @@ final class SessionStore {
     private func show(_ next: [String: Session], notify: Bool) {
         let previous = byId
         byId = next
-        sessions = next.values.sorted { a, b in
+        sessions = Self.sorted(next.values, name: displayName)
+        // initial load: pass old == new so no transitions (and no notifications) are detected
+        csmLog("reload: \(sessions.map { "\($0.project)=\($0.state.rawValue)" }.joined(separator: ", "))")
+        onChange?(notify ? previous : next, next)
+    }
+
+    /// Waiting, then working, then idle; ties by name.
+    static func sorted(_ sessions: some Sequence<Session>, name: (Session) -> String) -> [Session] {
+        sessions.sorted { a, b in
             if a.state.sortRank != b.state.sortRank { return a.state.sortRank < b.state.sortRank }
             if a.stateSinceDate != b.stateSinceDate {
                 // idle: most recent first (a session limit drops the oldest);
                 // waiting / working: longest-running first
                 return a.state == .idle ? a.stateSinceDate > b.stateSinceDate : a.stateSinceDate < b.stateSinceDate
             }
-            return displayName(a).localizedCaseInsensitiveCompare(displayName(b)) == .orderedAscending
+            return name(a).localizedCaseInsensitiveCompare(name(b)) == .orderedAscending
         }
-        // initial load: pass old == new so no transitions (and no notifications) are detected
-        csmLog("reload: \(sessions.map { "\($0.project)=\($0.state.rawValue)" }.joined(separator: ", "))")
-        onChange?(notify ? previous : next, next)
     }
 
     /// SessionEnd doesn't fire when a terminal is closed, so drop records whose
