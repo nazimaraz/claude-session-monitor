@@ -35,11 +35,10 @@ enum HookHandler {
         log("\(event) sid=\(sid) ntype=\(ntype)")
 
         // Claude Code runs hooks at the same time, e.g. for subagents started together: one at a
-        // time from here, so none overwrites another's change. Released when the process exits.
+        // time from here, so none overwrites another's change.
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let lock = open(directory.path, O_RDONLY | O_CLOEXEC)
-        defer { if lock >= 0 { close(lock) } }
-        if lock >= 0 { _ = flock(lock, LOCK_EX) }
+        let folder = lock(directory)
+        defer { if folder >= 0 { close(folder) } }
 
         let existing = read(file)
         var r = existing ?? newRecord(sid: sid, cwd: cwd, now: now)
@@ -153,6 +152,23 @@ enum HookHandler {
         }
         r["tasks"] = tasks.isEmpty ? nil : newest(20, of: tasks)
         write(r, to: file, directory: directory, sid: sid)
+    }
+
+    /// Locks the sessions folder itself (no extra file in it) until the returned descriptor is
+    /// closed. Best effort: when the lock isn't free within 2 s (the hook timeout is 5 s), the
+    /// hook carries on without it.
+    private static func lock(_ directory: URL) -> Int32 {
+        let fd = open(directory.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return fd }
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR, ProcessInfo.processInfo.systemUptime < deadline else {
+                log("no lock on \(directory.path), continuing without it")
+                break
+            }
+            usleep(5_000)
+        }
+        return fd
     }
 
     // MARK: - Record

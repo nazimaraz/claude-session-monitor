@@ -224,7 +224,8 @@ The hook is the app's own executable run with `--hook`: it handles the event and
 without starting the menu bar app (about 15 ms). It always exits 0 and prints nothing. That
 matters because `UserPromptSubmit` stdout would otherwise be added to Claude's context. It
 finds the Claude process by walking up the parent-process chain. Hooks that run at the same
-time (subagents started together) take turns through a lock on the sessions folder.
+time (subagents started together) take turns through a lock on the sessions folder; one that
+can't get it within 2 s carries on without it.
 
 Every 30 s the app deletes records whose `pid` no longer exists. This catches sessions in a
 terminal that was closed without `SessionEnd` firing. Records with a dead pid are hidden
