@@ -1,4 +1,4 @@
-import {toolLabel, stateText, subtitle, readable, formatDuration, projectName, environmentId, environmentNames, sortSessions, truncate, taskIdFromOutput, taskKind, backgroundTasks, inBackground, backgroundActivity, backgroundSince, interruptedAt, withInterruption} from './activity.mjs';
+import {toolLabel, stateText, subtitle, readable, formatDuration, projectName, environmentFolders, environmentId, environmentNames, sessionFolder, sortSessions, truncate, taskIdFromOutput, taskKind, backgroundTasks, inBackground, backgroundActivity, backgroundSince, interruptedAt, withInterruption} from './activity.mjs';
 import {colorHex, badgeHex, textOn, BADGE_COLORS, COLORS} from './colors.mjs';
 import {panelIconPath, PANEL_ICONS} from './icons.mjs';
 import {ANIMATIONS, animationInfo, drawFrame} from './animations.mjs';
@@ -24,6 +24,16 @@ eq(environmentId({cwd: scratch, envScopeId: 'builtin_local', startedFromEnvironm
 eq(environmentId({cwd: scratch, envScopeId: 'e1', startedFromEnvironmentId: 'e1'}), 'e1');
 eq(environmentId({cwd: '/h/api', envScopeId: 'builtin_local', startedFromEnvironmentId: null}), null);
 eq(environmentId({cwd: scratch}), null); eq(environmentId({}), null);
+// no environment picked: the one made for just the session's folder, the last used of several
+const env = (name, cwd, lastUsedAt, target = {}) => ({id: name, name, lastUsedAt, target: {kind: 'local', cwd, ...target}});
+eq([...environmentFolders({byAccount: {
+  a1: {presets: [env(' Engine ', '/h/engine/', 5), env('Old', '/h/engine', 2), env('Game', '/h/game', 9, {additionalFolders: ['/h/engine']}),
+    env('Empty', '', 1), env('Remote', '/h/ssh', 1, {kind: 'ssh'}), env('', '/h/x', 1), {name: 'no target'}, null]},
+  a2: {presets: [env('Api', '/h/api', undefined, {additionalFolders: []})]}, a3: null}})], [['/h/engine', 'Engine'], ['/h/api', 'Api']], 'environment folders');
+for (const bad of [null, {}, [], 'x', {byAccount: null}, {byAccount: {a: {presets: 'x'}}}]) eq([...environmentFolders(bad)], [], 'bad presets');
+// a session in a git worktree belongs to the folder it was opened on
+eq(sessionFolder({cwd: '/h/engine/.claude/worktrees/work-1', originCwd: '/h/engine/'}), '/h/engine');
+eq(sessionFolder({cwd: '/h/api'}), '/h/api'); eq(sessionFolder({originCwd: '', cwd: '/'}), '/'); eq(sessionFolder({}), null);
 eq(truncate('abcdef', 4), 'abc…');
 const S = (id, state, since) => ({session_id: id, cwd: '/' + id, state, state_since: since});
 eq(sortSessions([S('i1','idle',1), S('w1','working',5), S('i2','idle',9), S('w2','working',2), S('q','waiting',3)]).map(s=>s.session_id),

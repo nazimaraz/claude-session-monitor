@@ -11,7 +11,8 @@ import AppKit
 /// `lastFocusedAt` (ms since 1970: when the session was last opened in the app).
 /// `startedFromEnvironmentId` is the environment picked for the session; the names are in
 /// ~/Library/Application Support/Claude/ccd-session-presets.json. Without one, `envScopeId` is
-/// `builtin_local`: "This computer".
+/// `builtin_local`: "This computer", or the environment whose folder is the session's
+/// `originCwd` (`cwd` can be a git worktree of it).
 /// These are internal, undocumented files: if their format changes, lookups simply fail
 /// and the caller falls back to focusing the terminal and to the project folder's name.
 final class DesktopSessions {
@@ -19,6 +20,8 @@ final class DesktopSessions {
         let localId: String
         let title: String?
         let environmentId: String?
+        /// The project folder, also while the session works in a git worktree of it.
+        let folder: String?
         let cliIds: Set<String>
         let isArchived: Bool
         let lastActivity: Double
@@ -39,8 +42,9 @@ final class DesktopSessions {
 
     /// path -> (modification date, parsed entry); files are only re-parsed when they change
     private var cache: [String: (mtime: Date, entry: Entry?)] = [:]
-    /// environment id -> name, read again when the presets file changes
-    private var environments: (mtime: Date?, names: [String: String]) = (nil, environmentNames(nil))
+    /// environment id -> name and folder -> name, read again when the presets file changes
+    private var environments: (mtime: Date?, names: [String: String], folders: [String: String]) =
+        (nil, environmentNames(nil), [:])
     private var lastRefresh: TimeInterval = 0
 
     /// The desktop session for a CLI session id, if the desktop app owns one.
@@ -55,10 +59,18 @@ final class DesktopSessions {
             .first
     }
 
-    /// The name of the environment the session was started from in the desktop app. nil: not a
-    /// desktop session, only a folder picked, or the environment was deleted since.
+    /// The name of the environment the desktop app lists the session under: the one it was
+    /// started from, else the one with its folder. nil: not a desktop session, no environment
+    /// with that folder, or the environment was deleted since.
     func environmentName(forCliSessionId id: String) -> String? {
-        entry(forCliSessionId: id)?.environmentId.flatMap { environments.names[$0] }
+        guard let entry = entry(forCliSessionId: id) else { return nil }
+        if let environment = entry.environmentId { return environments.names[environment] }
+        return entry.folder.flatMap { environments.folders[$0] }
+    }
+
+    /// The name of a desktop session's project folder, also while it works in a git worktree.
+    func folderName(forCliSessionId id: String) -> String? {
+        entry(forCliSessionId: id)?.folder.map { ($0 as NSString).lastPathComponent }
     }
 
     /// The session the app shows now (or showed last): the one opened most recently.
@@ -111,7 +123,7 @@ final class DesktopSessions {
         let mtime = attributes?[.modificationDate] as? Date
         guard mtime != environments.mtime else { return }
         let json = (try? Data(contentsOf: presets)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
-        environments = (mtime, Self.environmentNames(json))
+        environments = (mtime, Self.environmentNames(json), Self.environmentFolders(json))
     }
 
     /// Environment id -> name: the built-in one and those in the app's presets file
@@ -125,6 +137,34 @@ final class DesktopSessions {
             }
         }
         return names
+    }
+
+    /// Folder -> name of the environment made for just that folder, from the same file. The
+    /// desktop app lists a session that no environment was picked for under the one with its
+    /// folder; if there are several, under the one used last. Environments with extra folders
+    /// don't count.
+    static func environmentFolders(_ presets: Any?) -> [String: String] {
+        var found: [String: (name: String, lastUsed: Double)] = [:]
+        for account in ((presets as? [String: Any])?["byAccount"] as? [String: Any] ?? [:]).values {
+            for case let preset as [String: Any] in (account as? [String: Any])?["presets"] as? [Any] ?? [] {
+                let name = (preset["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, let target = preset["target"] as? [String: Any],
+                      target["kind"] as? String == "local", target["variant"] == nil,
+                      (target["additionalFolders"] as? [Any] ?? []).isEmpty,
+                      let folder = folderPath(target["cwd"]) else { continue }
+                let lastUsed = (preset["lastUsedAt"] as? NSNumber)?.doubleValue ?? 0
+                if let other = found[folder], other.lastUsed > lastUsed { continue }
+                found[folder] = (name, lastUsed)
+            }
+        }
+        return found.mapValues { $0.name }
+    }
+
+    /// A path without trailing slashes, or nil if there is none.
+    private static func folderPath(_ value: Any?) -> String? {
+        guard var path = value as? String, !path.isEmpty else { return nil }
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path
     }
 
     /// The environment a session is called after: the one it was started from, or "This computer"
@@ -146,7 +186,8 @@ final class DesktopSessions {
         let cliIds = Set(["cliSessionId", "lastAssistantCliSessionId"].compactMap { obj[$0] as? String })
         guard !cliIds.isEmpty else { return nil }
         let title = (obj["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        return Entry(localId: localId, title: title, environmentId: environmentId(obj), cliIds: cliIds,
+        return Entry(localId: localId, title: title, environmentId: environmentId(obj),
+                     folder: folderPath(obj["originCwd"]) ?? folderPath(obj["cwd"]), cliIds: cliIds,
                      isArchived: obj["isArchived"] as? Bool ?? false,
                      lastActivity: (obj["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0,
                      lastFocused: (obj["lastFocusedAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) })

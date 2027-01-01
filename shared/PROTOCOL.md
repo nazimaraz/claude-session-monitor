@@ -84,7 +84,10 @@ versions before the formats were shared wrote epoch seconds; the extension still
   `ccd-session-presets.json` (`byAccount.<account>.presets[]`, `id` and `name`). One
   started with neither an environment nor a folder (`envScopeId` is `builtin_local` and `cwd`
   is under `…/scratch-workspaces/`) is called `This computer`, as in the app. Only a folder
-  picked, or an environment deleted since: the folder's name.
+  picked: the environment made for just that folder (`target.kind` is `local`, `target.cwd` is
+  the folder, no `additionalFolders`; the highest `lastUsedAt` of several). None, or an
+  environment deleted since: the folder's name. The folder is the session file's `originCwd`,
+  not the record's `cwd`, which is a git worktree after Claude enters one.
 - **Liveness:** records whose `pid` is gone (or ≤ 1) are hidden at once; every 30 s they are
   deleted, and so are unreadable records older than a day.
 - **Activity:** while a session works and none waits, show an animation and the newest

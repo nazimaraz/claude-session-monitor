@@ -225,7 +225,41 @@ export function environmentNames(presets) {
     return names;
 }
 
-/** What a session is called: the desktop app environment it was started from, if any, else the
+/**
+ * Folder -> name of the environment made for just that folder, from the same parsed file. The
+ * desktop app lists a session that no environment was picked for under the one with its folder;
+ * if there are several, under the one used last. Environments with extra folders don't count.
+ */
+export function environmentFolders(presets) {
+    const names = new Map();
+    const used = new Map(); // folder -> when the environment in `names` was last used
+    for (const account of Object.values(presets?.byAccount ?? {})) {
+        for (const preset of Array.isArray(account?.presets) ? account.presets : []) {
+            const name = typeof preset?.name === 'string' ? preset.name.trim() : '';
+            const {kind, cwd, additionalFolders, variant} = preset?.target ?? {};
+            const folder = kind === 'local' && !variant && !additionalFolders?.length ? folderPath(cwd) : null;
+            const lastUsed = Number.isFinite(preset?.lastUsedAt) ? preset.lastUsedAt : 0;
+            if (!name || !folder || lastUsed < (used.get(folder) ?? 0))
+                continue;
+            names.set(folder, name);
+            used.set(folder, lastUsed);
+        }
+    }
+    return names;
+}
+
+/** The folder a desktop session belongs to, from its parsed session file, or null. Not the one
+ * Claude works in now: that can be a git worktree (`…/.claude/worktrees/work-1`). */
+export function sessionFolder(file) {
+    return folderPath(file.originCwd) ?? folderPath(file.cwd);
+}
+
+/** A path without trailing slashes, or null if there is none. */
+function folderPath(path) {
+    return typeof path === 'string' && path ? path.replace(/(?<=.)\/+$/, '') : null;
+}
+
+/** What a session is called: the desktop app environment it belongs to, if any, else the
  * project folder's name, or the whole cwd, or "(unknown)". */
 export function projectName(session, environment = null) {
     if (environment)

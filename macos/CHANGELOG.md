@@ -17,6 +17,10 @@
   in the menu and in notifications, not after the folder it runs in. A session started with
   neither an environment nor a folder is called `This computer`, as in the app, not
   `scratch-<date>-<id>`.
+- A Claude desktop session that works in a git worktree is no longer called after the
+  worktree's folder (`work-1`). Without an environment of its own, such as a session started
+  with no folder and moved to a project later, it is called after the environment with its
+  folder, as in the app's sidebar, or else after its project folder.
 - A session whose turn ended on an API error, such as reaching the 5-hour usage limit, no
   longer stays `working`. Claude Code sends `StopFailure` instead of `Stop` then; the hook
   now handles it, and a subagent that failed this way is removed from the background work.

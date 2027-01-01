@@ -9,14 +9,15 @@
 // (local_…), `cliSessionId`, `title`, `isArchived`, `lastActivityAt` and `lastFocusedAt`
 // (ms since 1970: when the session was last opened in the app). `startedFromEnvironmentId` is
 // the environment picked for the session; the names are in ~/.config/Claude/ccd-session-presets.json.
-// Without one, `envScopeId` is `builtin_local`: "This computer".
+// Without one, `envScopeId` is `builtin_local`: "This computer", or the environment whose folder
+// is the session's `originCwd` (`cwd` can be a git worktree of it).
 // These are internal, undocumented files: if their format changes, lookups simply fail and the
 // caller falls back to focusing the terminal window and to the project folder's name.
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
-import {environmentId, environmentNames} from './activity.js';
+import {environmentFolders, environmentId, environmentNames, sessionFolder} from './activity.js';
 
 const LOCAL_ID = /^local_[A-Za-z0-9-]{1,64}$/;
 const REFRESH_MIN_MS = 1000; // rescan at most once a second
@@ -28,7 +29,8 @@ export class DesktopSessions {
         this._root = file('claude-code-sessions');
         this._presets = file('ccd-session-presets.json');
         this._cache = new Map(); // path -> {mtime, entry}
-        this._environments = {mtime: null, names: environmentNames(null)}; // names: environment id -> name
+        // names: environment id -> name; folders: folder -> name
+        this._environments = {mtime: null, names: environmentNames(null), folders: environmentFolders(null)};
         this._lastRefresh = 0;
     }
 
@@ -49,11 +51,20 @@ export class DesktopSessions {
         return best;
     }
 
-    /** The name of the environment the session was started from in the desktop app, or null:
-     * not a desktop session, only a folder picked, or the environment was deleted since. */
+    /** The name of the environment the desktop app lists the session under: the one it was
+     * started from, else the one with its folder. null: not a desktop session, no environment
+     * with that folder, or the environment was deleted since. */
     environmentName(cliSessionId) {
-        const id = this.entry(cliSessionId)?.environmentId;
-        return id ? this._environments.names.get(id) ?? null : null;
+        const entry = this.entry(cliSessionId);
+        if (!entry)
+            return null;
+        const {names, folders} = this._environments;
+        return (entry.environmentId ? names.get(entry.environmentId) : folders.get(entry.folder)) ?? null;
+    }
+
+    /** The project folder of a desktop session, also while it works in a worktree, or null. */
+    folder(cliSessionId) {
+        return this.entry(cliSessionId)?.folder ?? null;
     }
 
     /** The session the app shows now (or showed last): the one opened most recently. */
@@ -113,13 +124,13 @@ export class DesktopSessions {
         const mtime = modified(this._presets);
         if (mtime === this._environments.mtime)
             return;
-        let names = environmentNames(null);
+        let presets = null;
         try {
-            names = environmentNames(readJson(this._presets));
+            presets = readJson(this._presets);
         } catch {
             // missing or unreadable: rows show the project folder's name
         }
-        this._environments = {mtime, names};
+        this._environments = {mtime, names: environmentNames(presets), folders: environmentFolders(presets)};
     }
 }
 
@@ -170,6 +181,7 @@ function parse(file) {
             localId: obj.sessionId,
             title: typeof obj.title === 'string' && obj.title ? obj.title : null,
             environmentId: environmentId(obj),
+            folder: sessionFolder(obj),
             cliIds,
             isArchived: obj.isArchived === true,
             lastActivity: Number.isFinite(obj.lastActivityAt) ? obj.lastActivityAt : 0,

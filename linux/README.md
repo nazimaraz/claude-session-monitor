@@ -108,8 +108,9 @@ script directory, the extension and the session cache.
   - first line: the project folder name, then
     the time in the current state (ticks every second while the menu is open) and an **APP**
     or **CLI** tag at the right edge: the Claude desktop app, or a terminal/editor. A
-    desktop app session shows the name of the environment it was started from instead of
-    the folder (`This computer` if you picked neither), and its title,
+    desktop app session shows the name of the environment it was started from, or else of
+    the one with its folder, instead of the folder (`This computer` if you picked neither),
+    and its title. In a git worktree it keeps the name of its project,
   - second line: what it is doing (`waiting`, `running command`, `editing`, `finished`,
     `idle`…), then the last prompt, or the permission message while waiting. An idle
     session that still has work running in the background says `in background` (green),

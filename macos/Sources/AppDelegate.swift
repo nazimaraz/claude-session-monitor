@@ -72,9 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store = nil; status = nil; notifier = nil; preferences = nil
     }
 
-    /// The desktop app environment the session was started from, else the project folder's name.
+    /// The environment the desktop app lists the session under, else the project folder's name.
     static func displayName(of session: Session) -> String {
-        DesktopSessions.shared.environmentName(forCliSessionId: session.sessionId) ?? session.project
+        let desktop = DesktopSessions.shared
+        return desktop.environmentName(forCliSessionId: session.sessionId)
+            ?? desktop.folderName(forCliSessionId: session.sessionId) ?? session.project
     }
 
     /// Desktop-app sessions open in Claude at that exact session; anything else

@@ -526,9 +526,10 @@ export default class ClaudeSessionMonitorExtension extends Extension {
 
     // --- desktop app / terminals ------------------------------------------------------------
 
-    /** The environment the desktop app started the session from, else the project folder's name. */
+    /** The environment the desktop app lists the session under, else the project folder's name. */
     sessionName(session) {
-        return projectName(session, this._desktop?.environmentName(session.session_id));
+        const id = session.session_id;
+        return projectName({cwd: this._desktop?.folder(id) ?? session.cwd}, this._desktop?.environmentName(id));
     }
 
     desktopTitle(session) {
